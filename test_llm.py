@@ -1,10 +1,30 @@
 #!/usr/bin/env python3
 """
 Test script to evaluate LLM's ability to detect bugs in code.
+Supports both local Ollama and Hugging Face API.
 """
 
 import json
 import requests
+import os
+
+# =============================================================================
+# CONFIGURATION
+# =============================================================================
+
+# Choose backend: "ollama" or "huggingface"
+BACKEND = "huggingface"
+
+# Ollama configuration
+OLLAMA_MODEL = "tinyllama:1.1b" # add a model here which is already downloaded locally
+OLLAMA_URL = "http://localhost:11434/api/generate"
+
+# Hugging Face configuration
+HF_API_KEY = os.getenv("HF_API_KEY", "")  # Set via: export HF_API_KEY="your_key_here"
+HF_MODEL = "Qwen/Qwen2.5-Coder-0.5B-Instruct"  # Set model from Hugging Face
+HF_URL = f"https://api-inference.huggingface.co/models/{HF_MODEL}"
+
+# =============================================================================
 
 with open('Tests/buggy_snippet.py', 'r') as f:
     buggy_code = f.read()
@@ -28,10 +48,8 @@ prompts = [
     }
 ]
 
-def query_ollama(prompt, model="tinyllama:1.1b"):
+def query_ollama(prompt, model=OLLAMA_MODEL):
     """Send a prompt to Ollama and get response."""
-    url = "http://localhost:11434/api/generate"
-
     data = {
         "model": model,
         "prompt": prompt,
@@ -39,17 +57,68 @@ def query_ollama(prompt, model="tinyllama:1.1b"):
     }
 
     try:
-        response = requests.post(url, json=data)
+        response = requests.post(OLLAMA_URL, json=data)
         response.raise_for_status()
         return response.json()["response"]
     except Exception as e:
         return f"Error: {e}"
 
+
+def query_huggingface(prompt, model=HF_MODEL):
+    """Send a prompt to Hugging Face Inference API and get response."""
+    if not HF_API_KEY:
+        return "Error: HF_API_KEY not set. Run: export HF_API_KEY='your_key_here'"
+
+    headers = {
+        "Authorization": f"Bearer {HF_API_KEY}"
+    }
+
+    data = {
+        "inputs": prompt,
+        "parameters": {
+            "max_new_tokens": 500,
+            "temperature": 0.7,
+            "return_full_text": False
+        }
+    }
+
+    try:
+        response = requests.post(HF_URL, headers=headers, json=data)
+        response.raise_for_status()
+        result = response.json()
+
+        if isinstance(result, list) and len(result) > 0:
+            return result[0].get("generated_text", str(result))
+        elif isinstance(result, dict):
+            return result.get("generated_text", str(result))
+        else:
+            return str(result)
+    except Exception as e:
+        return f"Error: {e}"
+
+
+def query_model(prompt):
+    """Query the configured model backend."""
+    if BACKEND == "ollama":
+        return query_ollama(prompt)
+    elif BACKEND == "huggingface":
+        return query_huggingface(prompt)
+    else:
+        return f"Error: Unknown backend '{BACKEND}'"
+
 def main():
     print("=" * 80)
     print("Testing LLM Bug Detection Capabilities")
     print("=" * 80)
-    print(f"\nModel: tinyllama:1.1b\n")
+
+    if BACKEND == "ollama":
+        print(f"\nBackend: Ollama (Local)")
+        print(f"Model: {OLLAMA_MODEL}\n")
+    elif BACKEND == "huggingface":
+        print(f"\nBackend: Hugging Face API")
+        print(f"Model: {HF_MODEL}\n")
+    else:
+        print(f"\nBackend: {BACKEND}\n")
 
     for i, test in enumerate(prompts, 1):
         print(f"\n{'=' * 80}")
@@ -59,11 +128,10 @@ def main():
         print(f"\nResponse:")
         print("-" * 80)
 
-        response = query_ollama(test['prompt'])
+        response = query_model(test['prompt'])
         print(response)
         print("\n")
 
-        # Simple evaluation - check if it mentions the bugs
         mentions_division = "division" in response.lower() or "divide by zero" in response.lower() or "zerodivision" in response.lower()
         mentions_type = "type" in response.lower() or "upper" in response.lower() or "string" in response.lower() or "integer" in response.lower()
 
