@@ -1,0 +1,96 @@
+# py
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+*.pyo
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.hypothesis/
+
+# venv
+venv/
+env/
+ENV/
+.venv
+
+# jupiter
+.ipynb_checkpoints
+*.ipynb_checkpoints/
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+*.h5
+*.pb
+*.onnx
+wandb/
+mlruns/
+checkpoints/
+models/*.pth
+models/*.pt
+
+# node.js/type script
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+
+# extension build output
+ide_extension/out/
+ide_extension/*.vsix
+ide_extension/dist/
+
+# ide/editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+
+# os
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+Desktop.ini
+
+# envs
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+*_credentials.json
+secrets/
+
+# logs
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# tmp files
+tmp/
+temp/
+*.tmp
+*.temp
+*.cache
+
+# test
+coverage/
+.nyc_output/
