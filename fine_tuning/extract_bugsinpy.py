@@ -291,7 +291,27 @@ def main():
     print(f"Output:\n{train_data[0]['output']}")
     print("-" * 80)
 
+    # Print filtering statistics
+    print("\n" + "=" * 80)
+    print("CODE VALIDATION STATISTICS")
+    print("=" * 80)
+    total = processor.stats["total_processed"]
+    valid = processor.stats["valid"]
+    filtered = total - valid
+
+    print(f"Total bugs processed: {total}")
+    print(f"Valid bugs: {valid} ({valid/total*100:.1f}%)")
+    print(f"Filtered out: {filtered} ({filtered/total*100:.1f}%)")
+    print(f"\nFiltering reasons (incomplete fragments only):")
+    print(f"  - Invalid start characters (.format, ), etc.): {processor.stats['invalid_start']}")
+    print(f"  - Too short (< 30 chars): {processor.stats['too_short']}")
+    print(f"  - Insufficient lines (< 3 lines): {processor.stats['insufficient_lines']}")
+    print(f"  - Fixed code has syntax errors: {processor.stats['syntax_error']}")
+    print(f"\nNote: Buggy code WITH syntax errors is KEPT (valid training data)")
+    print("=" * 80)
+
     print("\nBugsInPy dataset conversion complete!")
+    print(f"{valid} valid bugs extracted (filtered {filtered} incomplete fragments)")
 
 if __name__ == "__main__":
     main()
