@@ -3,9 +3,11 @@ BugsInPy integration script
 automatically converts BugsInPy dataset to JSONL format for fine-tuning.
 """
 
+import ast
 import json
 import random
 import subprocess
+import textwrap
 from pathlib import Path
 from typing import List, Dict, Optional
 
@@ -17,6 +19,163 @@ class BugsInPyProcessor:
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.projects_path = self.bugsinpy_path / "projects"
+
+        self.stats = {
+            "total_processed": 0,
+            "invalid_start": 0,
+            "too_short": 0,
+            "syntax_error": 0,
+            "insufficient_lines" : 0,
+            "valid": 0
+        }
+
+    def split_patch_by_files(self, patch_content: str) -> List[tuple]:
+        """split a patch into sections"""
+        if not patch_content or not patch_content.strip():
+            return []
+
+        # split the patch at 'diff --git' markers
+        sections = []
+        current_section = []
+        current_file_path = None
+
+        for line in patch_content.split('\n'):
+            if line.startswith('diff --git'):
+                # keep previous section if it exists
+                if current_file_path and current_section:
+                    sections.append((current_file_path, '\n'.join(current_section)))
+
+                # extract file path from 'diff --git a/PATH b/PATH'
+                # Format: diff --git a/path/to/file.py b/path/to/file.py
+                parts = line.split()
+                if len(parts) >= 4:
+                    # Get the path after 'b/' (the new file path)
+                    file_path = parts[3]
+                    if file_path.startswith('b/'):
+                        file_path = file_path[2:]  # Remove 'b/' prefix
+                    current_file_path = file_path
+                    current_section = [line]
+                else:
+                    current_file_path = "unknown"
+                    current_section = [line]
+            else:
+                if current_section is not None:
+                    current_section.append(line)
+
+        # last section
+        if current_file_path and current_section:
+            sections.append((current_file_path, '\n'.join(current_section)))
+
+        return sections
+
+    def extract_code_from_file_patch(self, file_patch: str) -> List[tuple]:
+        """
+        extract buggy and fixed code from a single file patch.
+        Returns: (buggy_code, fixed_code)
+        """
+        all_hunks = []
+        current_buggy_lines = []
+        current_fixed_lines = []
+        in_code_section = False
+
+        for line in file_patch.split('\n'):
+            # skip git diff headers
+            if line.startswith('diff --git') or line.startswith('index ') or line.startswith('---') or line.startswith('+++'):
+                continue
+
+            # start of a code section
+            if line.startswith('@@'):
+                if current_buggy_lines or current_fixed_lines:
+                    buggy_code = '\n'.join(current_buggy_lines).strip()
+                    fixed_code = '\n'.join(current_fixed_lines).strip()
+                    all_hunks.append((buggy_code, fixed_code))
+
+                # reset for new hunk
+                current_buggy_lines = []
+                current_fixed_lines = []
+                in_code_section = True
+                continue
+
+            if in_code_section:
+                if line.startswith('-'):
+                    # buggy version (removed line)
+                    current_buggy_lines.append(line[1:])
+                elif line.startswith('+'):
+                    # fixed version (added line)
+                    current_fixed_lines.append(line[1:])
+                else:
+                    # context line (unchanged)
+                    current_buggy_lines.append(line)
+                    current_fixed_lines.append(line)
+
+        if current_buggy_lines or current_fixed_lines:
+            buggy_code = '\n'.join(current_buggy_lines).strip()
+            fixed_code = '\n'.join(current_fixed_lines).strip()
+            all_hunks.append((buggy_code, fixed_code))
+
+        return all_hunks
+
+    def is_valid_buggy_code(self, code: str) -> bool:
+        """
+        validate buggy code snippet (allows syntax errors).
+        filters out incomplete fragments, NOT syntax error bugs.
+        """
+        if not code or not code.strip():
+            return False
+
+        code = code.strip()
+
+        # minimum length (fragments are too short)
+        if len(code) < 30:
+            self.stats["too_short"] += 1
+            return False
+        
+        # minimum number of lines (at least 3 lines)
+        lines = [line for line in code.split('\n') if line.strip()]
+        if len(lines) < 3:
+            self.stats["insufficient_lines"] += 1
+            return False
+
+        # invalid starting characters (incomplete fragments from git patches)
+        invalid_starts = ['.', ')', ',', ']', '}', ':', ';', '&', '|']
+        if any(code.startswith(char) for char in invalid_starts):
+            self.stats["invalid_start"] += 1
+            return False
+
+        return True
+
+    def is_valid_fixed_code(self, code: str) -> bool:
+        """
+        Validate fixed code snippet (strict - must be syntactically valid).
+        Fixed code should always be valid Python.
+        """
+        if not code or not code.strip():
+            return False
+
+        code = code.strip()
+
+        # minimum length
+        if len(code) < 30:
+            return False
+
+        # minimum number of lines
+        lines = [line for line in code.split('\n') if line.strip()]
+        if len(lines) < 3:
+            self.stats["insufficient_lines"] += 1
+            return False
+        
+        # invalid starting characters
+        invalid_starts = ['.', ')', ',', ']', '}', ':', ';', '&', '|']
+        if any(code.startswith(char) for char in invalid_starts):
+            return False
+
+        try:
+            dedented_code = textwrap.dedent(code)
+            ast.parse(dedented_code)
+            return True
+        except SyntaxError:
+            self.stats["syntax_error"] += 1
+            return False
 
     def clone_bugsinpy(self):
         if self.bugsinpy_path.exists():
@@ -97,52 +256,54 @@ class BugsInPyProcessor:
             "bug_dir": str(bug_dir)
         }
 
-    def extract_buggy_and_fixed_code(self, bug_info: Dict) -> Optional[Dict]:
+    def extract_buggy_and_fixed_code(self, bug_info: Dict) -> List[Dict]:
+        """
+        extract buggy/fixed code from bug patch.
+        returns multiple examples (one per file in the patch).
+        """
         patch = bug_info.get("patch", "")
 
         if not patch:
-            return None
+            return []
 
-        # extracts only actual code changes
-        buggy_lines = []
-        fixed_lines = []
-        in_code_section = False
+        # split patch by files
+        file_patches = self.split_patch_by_files(patch)
 
-        for line in patch.split('\n'):
-            # skip git diff headers
-            if line.startswith('diff --git') or line.startswith('index ') or line.startswith('---') or line.startswith('+++'):
-                continue
+        results = []
+        for file_path, file_patch in file_patches:
+            hunks = self.extract_code_from_file_patch(file_patch)
 
-            # start of a code section
-            if line.startswith('@@'):
-                in_code_section = True
-                continue
+            for hunk_idx, (buggy_code, fixed_code) in enumerate(hunks): 
 
-            if in_code_section:
-                if line.startswith('-'):
-                    # buggy version (removed line)
-                    buggy_lines.append(line[1:])
-                elif line.startswith('+'):
-                    # fixed version (added line)
-                    fixed_lines.append(line[1:])
-                else:
-                    buggy_lines.append(line)
-                    fixed_lines.append(line)
+                # validate code snippets
+                self.stats["total_processed"] += 1
 
-        # clean up
-        buggy_code = '\n'.join(buggy_lines).strip()
-        fixed_code = '\n'.join(fixed_lines).strip()
+                # buggy code, lenient validation (allows syntax errors)
+                if not self.is_valid_buggy_code(buggy_code):
+                    continue
 
-        # extract description from code analysis
-        description = self.generate_bug_description(buggy_lines, fixed_lines, bug_info)
+                # fixed code, strict validation (must be syntactically valid)
+                if not self.is_valid_fixed_code(fixed_code):
+                    continue
 
-        return {
-            "buggy": buggy_code,
-            "fixed": fixed_code,
-            "description": description,
-            "project": bug_info["project"],
-            "bug_id": bug_info["bug_id"]
-        }
+                # both code passed validation
+                self.stats["valid"] += 1
+
+                buggy_lines = buggy_code.split('\n')
+                fixed_lines = fixed_code.split('\n')
+                description = self.generate_bug_description(buggy_lines, fixed_lines, bug_info)
+
+                results.append({
+                    "buggy": buggy_code,
+                    "fixed": fixed_code,
+                    "description": description,
+                    "project": bug_info["project"],
+                    "bug_id": f"{bug_info['bug_id']}_hunk_{hunk_idx}",
+                    "file_path": file_path,
+                    "hunk_number": hunk_idx
+                })
+
+        return results
 
     def generate_bug_description(self, buggy_lines: List[str], fixed_lines: List[str], bug_info: Dict) -> str:
         """generate a bug description by analyzing the changes."""
@@ -212,13 +373,21 @@ Fixed Code:
                 bugs = bugs[:max_bugs_per_project]
 
             for bug_info in bugs:
-                code_data = self.extract_buggy_and_fixed_code(bug_info)
-                if code_data and code_data["buggy"] and code_data["fixed"]:
-                    example = self.create_instruction_format(code_data)
-                    all_examples.append(example)
-                    print(f"{project}/{bug_info['bug_id']}")
-                else:
-                    print(f"skipped {project}/{bug_info['bug_id']} (no valid code)")
+                code_examples = self.extract_buggy_and_fixed_code(bug_info)
+
+                if not code_examples:
+                    print(f"filtered {project}/{bug_info['bug_id']} (no valid examples)")
+                    continue
+
+                for code_data in code_examples:
+                    if code_data and code_data["buggy"] and code_data["fixed"]:
+                        example = self.create_instruction_format(code_data)
+                        all_examples.append(example)
+                        # Show file path in output for better tracking
+                        file_name = code_data.get('file_path', 'unknown').split('/')[-1]
+                        print(f"{project}/{bug_info['bug_id']}/{file_name}")
+                    else:
+                        print(f"filtered {project}/{bug_info['bug_id']} (incomplete/invalid code)")
 
         return all_examples
 
