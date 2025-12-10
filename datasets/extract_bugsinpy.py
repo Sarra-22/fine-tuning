@@ -288,14 +288,9 @@ class BugsInPyProcessor:
                 # both code passed validation
                 self.stats["valid"] += 1
 
-                buggy_lines = buggy_code.split('\n')
-                fixed_lines = fixed_code.split('\n')
-                description = self.generate_bug_description(buggy_lines, fixed_lines, bug_info)
-
                 results.append({
                     "buggy": buggy_code,
                     "fixed": fixed_code,
-                    "description": description,
                     "project": bug_info["project"],
                     "bug_id": f"{bug_info['bug_id']}_hunk_{hunk_idx}",
                     "file_path": file_path,
@@ -303,58 +298,36 @@ class BugsInPyProcessor:
                 })
 
         return results
-
-    def generate_bug_description(self, buggy_lines: List[str], fixed_lines: List[str], bug_info: Dict) -> str:
-        """generate a bug description by analyzing the changes."""
-        patch = bug_info.get("patch", "").lower()
-
-        # Common bug patterns
-        if "none" in patch and ("assert" in patch or "is not none" in patch):
-            return "NoneType error - missing null/None check"
-        elif "indexerror" in patch or "index" in patch:
-            return "Index out of bounds error"
-        elif "keyerror" in patch or ".get(" in patch:
-            return "KeyError - missing dictionary key check"
-        elif "typeerror" in patch or "isinstance" in patch:
-            return "TypeError - incorrect type handling"
-        elif "zerodivisionerror" in patch or "/ 0" in patch:
-            return "Division by zero error"
-        elif "import" in patch:
-            return "Missing or incorrect import statement"
-        elif "return" in patch:
-            return "Incorrect return value or missing return statement"
-        elif any(keyword in patch for keyword in ["!=", "==", ">=", "<=", ">", "<"]):
-            return "Logic error - incorrect conditional or comparison"
-        else:
-            return f"Bug in {bug_info['project']} - code logic error"
-
+    
     def create_instruction_format(self, bug: Dict) -> Dict:
         """create "instruction-output" pair for fine-tuning."""
         buggy_code = bug["buggy"]
         fixed_code = bug["fixed"]
-        description = bug["description"]
         project = bug.get("project", "Unknown")
         bug_id = bug.get("bug_id", "Unknown")
 
-        instruction = f"""Review the following Python code from project '{project}' and identify any bugs:
+        instruction = (
+            "Fix the bug in the following Python code.\n\n"
+            "```python\n"
+            f"{buggy_code}\n"
+            "```"
+        )
 
-```python
-{buggy_code}
-```"""
+        output = (
+            "```python\n"
+            f"{fixed_code}\n"
+            "```"
+        )
 
-        output = f"""Bug Description: {description}
-
-Fixed Code:
-```python
-{fixed_code}
-```"""
+        task = "fix"
 
         return {
             "instruction": instruction,
             "output": output,
             "metadata": {
                 "project": project,
-                "bug_id": bug_id
+                "bug_id": bug_id,
+                "task": task
             }
         }
 
@@ -365,7 +338,6 @@ Fixed Code:
         projects = self.get_all_projects()
 
         for project in projects:
-            print(f"\nprocessing project: {project}")
             bugs = self.get_bugs_for_project(project)
 
             if max_bugs_per_project:
@@ -382,7 +354,7 @@ Fixed Code:
                     if code_data and code_data["buggy"] and code_data["fixed"]:
                         example = self.create_instruction_format(code_data)
                         all_examples.append(example)
-                        # Show file path in output for better tracking
+                        # file path in output for better tracking
                         file_name = code_data.get('file_path', 'unknown').split('/')[-1]
                         print(f"{project}/{bug_info['bug_id']}/{file_name}")
                     else:
@@ -459,7 +431,7 @@ def main():
     print(f"Output:\n{train_data[0]['output']}")
     print("-" * 80)
 
-    # Print filtering statistics
+    # print filtering statistics
     print("\n" + "=" * 80)
     print("CODE VALIDATION STATISTICS")
     print("=" * 80)
@@ -471,10 +443,10 @@ def main():
     print(f"Valid bugs: {valid} ({valid/total*100:.1f}%)")
     print(f"Filtered out: {filtered} ({filtered/total*100:.1f}%)")
     print(f"\nFiltering reasons (incomplete fragments only):")
-    print(f"  - Invalid start characters (.format, ), etc.): {processor.stats['invalid_start']}")
-    print(f"  - Too short (< 30 chars): {processor.stats['too_short']}")
-    print(f"  - Insufficient lines (< 3 lines): {processor.stats['insufficient_lines']}")
-    print(f"  - Fixed code has syntax errors: {processor.stats['syntax_error']}")
+    print(f"- Invalid start characters (.format, ), etc.): {processor.stats['invalid_start']}")
+    print(f"- Too short (< 30 chars): {processor.stats['too_short']}")
+    print(f"- Insufficient lines (< 3 lines): {processor.stats['insufficient_lines']}")
+    print(f"- Fixed code has syntax errors: {processor.stats['syntax_error']}")
     print(f"\nNote: Buggy code WITH syntax errors is KEPT (valid training data)")
     print("=" * 80)
 
