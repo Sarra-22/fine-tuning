@@ -117,7 +117,7 @@ class BugsInPyProcessor:
 
     def is_valid_buggy_code(self, code: str) -> bool:
         """
-        validate buggy code snippet (allows syntax errors).
+        validate buggy code snippet
         filters out incomplete fragments, NOT syntax error bugs.
         """
         if not code or not code.strip():
@@ -125,14 +125,14 @@ class BugsInPyProcessor:
 
         code = code.strip()
 
-        # minimum length (fragments are too short)
-        if len(code) < 30:
+        # minimum length 
+        if len(code) < 10:
             self.stats["too_short"] += 1
             return False
         
         # minimum number of lines (at least 3 lines)
         lines = [line for line in code.split('\n') if line.strip()]
-        if len(lines) < 3:
+        if len(lines) < 2:
             self.stats["insufficient_lines"] += 1
             return False
 
@@ -146,8 +146,9 @@ class BugsInPyProcessor:
 
     def is_valid_fixed_code(self, code: str) -> bool:
         """
-        Validate fixed code snippet (strict - must be syntactically valid).
-        Fixed code should always be valid Python.
+        validate fixed code snippet
+        accept partial snippets but they must have some structure.
+        a syntax check but do NOT reject on SyntaxError anymore, because many hunks are not full standalone modules.
         """
         if not code or not code.strip():
             return False
@@ -155,12 +156,12 @@ class BugsInPyProcessor:
         code = code.strip()
 
         # minimum length
-        if len(code) < 30:
+        if len(code) < 10:
             return False
 
         # minimum number of lines
         lines = [line for line in code.split('\n') if line.strip()]
-        if len(lines) < 3:
+        if len(lines) < 2:
             self.stats["insufficient_lines"] += 1
             return False
         
@@ -169,13 +170,14 @@ class BugsInPyProcessor:
         if any(code.startswith(char) for char in invalid_starts):
             return False
 
+        # log syntax errors but not filter out
         try:
             dedented_code = textwrap.dedent(code)
             ast.parse(dedented_code)
             return True
         except SyntaxError:
             self.stats["syntax_error"] += 1
-            return False
+            return True
 
     def clone_bugsinpy(self):
         if self.bugsinpy_path.exists():
@@ -257,10 +259,7 @@ class BugsInPyProcessor:
         }
 
     def extract_buggy_and_fixed_code(self, bug_info: Dict) -> List[Dict]:
-        """
-        extract buggy/fixed code from bug patch.
-        returns multiple examples (one per file in the patch).
-        """
+        """extract buggy/fixed code from bug patch"""
         patch = bug_info.get("patch", "")
 
         if not patch:
