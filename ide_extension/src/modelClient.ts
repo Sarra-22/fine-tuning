@@ -23,7 +23,7 @@ export interface ModelConfig{
 
 export async function queryModel(
     code: string,
-    task: 'analyze' | 'fix' | 'explain',
+    task: 'analyze' | 'fix' | 'explain' | 'chat',
     config: ModelConfig
 ): Promise<ModelResponse> {
     try {
@@ -80,53 +80,39 @@ async function queryOllama(
 /**
  * query HuggingFace API
 */
-async function queryHuggingFace(
-    code: string,
-    task: string,
-    config: ModelConfig
-): Promise<ModelResponse> {
-    const apiKey = config.hfApiKey || process.env.HF_API_KEY;
-
-    if (!apiKey) {
-        throw new Error('HuggingFace API key not set. Configure it in settings.');
-    }
-
-    const prompt = buildPrompt(code, task);
-    const url = `https://api-inference.huggingface.co/models/${config.hfModel}`;
+async function queryHuggingFace(code: string, task: string, config: ModelConfig): Promise<ModelResponse> {
+    const spaceUrl = config.hfModel || 'https://YOUR-USERNAME-python-bugfixer.hf.space';
+    const url = `${spaceUrl}/analyze`;
 
     const response = await fetch(url, {
         method: 'POST',
         headers: {
-            'Authorization': `Bearer ${apiKey}`,
             'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-            inputs: prompt,
-            parameters: {
-                max_new_tokens: 500,
-                temperature: 0.7,
-                return_full_text: false
-            }
+            code: code,
+            task: task
         })
     });
 
     if (!response.ok) {
-        throw new Error(`HuggingFace error: ${response.statusText}`);
+        const errorText = await response.text();
+        throw new Error(`HuggingFace Space error: ${response.statusText} - ${errorText}`);
     }
 
-    const data = await response.json() as any;
+    const data = await response.json() as {
+        text: string;
+        detectedBugs: string[];
+        fixedCode?: string;
+        error?: string;
+    };
 
-    //hanle HF response format
-    let text = '';
-    if (Array.isArray(data) && data.length > 0) {
-        text = data[0].generated_text || JSON.stringify(data);
-    } else if (typeof data === 'object') {
-        text = data.generated_text || JSON.stringify(data);
-    } else {
-        text = String(data);
-    }
-
-    return parseModelResponse(text);
+    return {
+        text: data.text,
+        detectedBugs: data.detectedBugs || [],
+        fixedCode: data.fixedCode,
+        error: data.error
+    };
 }
 
 /**
@@ -143,6 +129,9 @@ function buildPrompt(code: string, task: string): string {
         case 'explain':
             return `Explain what bugs exist in this Python code and why they occur:\n\n${code}\n\nExplain each bug in detail.`;
 
+        case 'chat':
+            return `You are a helpful Python programming assistant. Answer this question or provide assistance:\n\n${code}`;
+
         default:
             return `Analyze this Python code:\n\n${code}`;
     }
@@ -154,27 +143,43 @@ function buildPrompt(code: string, task: string): string {
 function parseModelResponse(text: string): ModelResponse {
     const detectedBugs: string[] = [];
 
-    // Look for common bug indicators
-    const bugPatterns = [
-        /division.*zero/i,
-        /type.*error/i,
-        /undefined/i,
-        /null.*reference/i,
-        /index.*out.*bounds/i,
-        /attribute.*error/i
-    ];
-
-    bugPatterns.forEach(pattern => {
-        if (pattern.test(text)) {
-            const match = text.match(new RegExp(`.{0,50}${pattern.source}.{0,50}`, 'i'));
-            if (match) {
-                detectedBugs.push(match[0].trim());
-            }
+    // Look for numbered bug lists (e.g., "1. Bug description", "Bug 1:", etc.)
+    const numberedBugPattern = /(?:^|\n)(?:\d+[\.)]\s*|Bug\s*\d+:\s*)(.*?)(?=\n(?:\d+[\.)]\s*|Bug\s*\d+:|\n\n|$))/gi;
+    let match;
+    while ((match = numberedBugPattern.exec(text)) !== null) {
+        const bugText = match[1].trim();
+        if (bugText.length > 10 && bugText.length < 200) {
+            detectedBugs.push(bugText);
         }
-    });
+    }
+
+    // If no numbered bugs found, look for common bug indicators
+    if (detectedBugs.length === 0) {
+        const bugPatterns = [
+            /mutable.*default.*argument/i,
+            /division.*zero/i,
+            /type.*error/i,
+            /undefined/i,
+            /null.*reference/i,
+            /index.*out.*bounds/i,
+            /attribute.*error/i,
+            /off.*by.*one/i,
+            /missing.*return/i,
+            /wrong.*return.*value/i
+        ];
+
+        bugPatterns.forEach(pattern => {
+            if (pattern.test(text)) {
+                const match = text.match(new RegExp(`.{0,80}${pattern.source}.{0,80}`, 'i'));
+                if (match) {
+                    detectedBugs.push(match[0].trim());
+                }
+            }
+        });
+    }
 
     // Extract code block if present
-    const codeBlockMatch = text.match(/```python\n([\s\S]*?)\n```/);
+    const codeBlockMatch = text.match(/```(?:python)?\n([\s\S]*?)\n```/);
     const fixedCode = codeBlockMatch ? codeBlockMatch[1] : undefined;
 
     return {
@@ -233,7 +238,9 @@ function getMockResponse(code: string, task: string): ModelResponse {
     if (task === 'analyze') {
         const bugList = detectedBugs.map((bug, i) => `${i + 1}. ${bug}`).join('\n');
         return {
-            text: `## Bug Analysis\n\nI found ${detectedBugs.length} potential bugs in your code:\n\n${bugList}\n\n**Recommendation:** Run /fix to get corrected code.`,
+            text: detectedBugs.length > 0
+                ? `I found ${detectedBugs.length} potential bug(s) in your code:\n\n${bugList}\n\n**Recommendation:** Run /fix to get corrected code.`
+                : 'The code looks clean! No obvious bugs detected.\n\n**Note:** This is a preliminary analysis. Always test your code thoroughly.',
             detectedBugs
         };
     }
@@ -241,7 +248,7 @@ function getMockResponse(code: string, task: string): ModelResponse {
     if (task === 'fix') {
         const fixedCode = generateMockFixedCode(code);
         return {
-            text: `## Fixed Code\n\nI've corrected the bugs in your code. The main changes:\n\n- Fixed division by zero check\n- Added type validation for .upper() calls\n- Removed mutable default argument\n- Fixed off-by-one error\n- Corrected max value initialization\n- Added missing return statement\n- Fixed return value\n\nSee the fixed code above.`,
+            text: `I've corrected the bugs in your code. The main changes:\n\n- Fixed division by zero check\n- Added type validation for .upper() calls\n- Removed mutable default argument\n- Fixed off-by-one error\n- Corrected max value initialization\n- Added missing return statement\n- Fixed return value\n\nSee the fixed code above.`,
             detectedBugs,
             fixedCode
         };
@@ -253,7 +260,7 @@ function getMockResponse(code: string, task: string): ModelResponse {
         ).join('\n\n');
 
         return {
-            text: `## Detailed Bug Explanations\n\n${explanations}`,
+            text: explanations,
             detectedBugs
         };
     }
