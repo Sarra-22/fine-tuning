@@ -4,9 +4,10 @@
  */
 
 import * as vscode from 'vscode';
-import { handleChatRequest, setDiagnosticCollection, setCodeActionProvider } from './chatHandler';
 import { createDiagnosticsCollection, clearAllDiagnostics } from './diagnosticsManager';
 import { BugFixCodeActionProvider } from './codeActionProvider';
+import { BugFixerWebviewProvider } from './webviewProvider';
+import { ChatController } from './chatController';
 
 export function activate(context: vscode.ExtensionContext){
     console.log('Python Bug Fixer extension is now active!');
@@ -26,25 +27,34 @@ export function activate(context: vscode.ExtensionContext){
     );
     context.subscriptions.push(codeActionDisposable);
 
-    // Pass references to chat handler
-    setDiagnosticCollection(diagnosticCollection);
-    setCodeActionProvider(codeActionProvider);
-
-    // Create chat participant
-    const participant = vscode.chat.createChatParticipant(
-        'python-bugfixer.chat', handleChatRequest
+    // Create chat controller
+    const chatController = new ChatController(
+        diagnosticCollection,
+        codeActionProvider
     );
 
-    // sets icon
-    participant.iconPath = new vscode.ThemeIcon('bug');
+    // Register webview provider for sidebar
+    const webviewProvider = new BugFixerWebviewProvider(
+        context.extensionUri,
+        chatController
+    );
 
-    // registers participant
-    context.subscriptions.push(participant);
+    context.subscriptions.push(
+        vscode.window.registerWebviewViewProvider(
+            'python-bugfixer.chatView',
+            webviewProvider,
+            {
+                webviewOptions: {
+                    retainContextWhenHidden: true
+                }
+            }
+        )
+    );
 
-    // Register command to open chat with @bugfixer
+    // Register command to open chat sidebar
     const openChatCommand = vscode.commands.registerCommand(
         'python-bugfixer.openchat',
-        () => {vscode.commands.executeCommand('workbench.action.chat.open', '@bugfixer');}
+        () => {vscode.commands.executeCommand('python-bugfixer.chatView.focus');}
     );
     context.subscriptions.push(openChatCommand);
 
@@ -84,7 +94,7 @@ export function activate(context: vscode.ExtensionContext){
     const analyzeFromEditorCommand = vscode.commands.registerCommand(
         'python-bugfixer.analyzeFromEditor',
         () => {
-            vscode.commands.executeCommand('workbench.action.chat.open', '@bugfixer /analyze');
+            vscode.commands.executeCommand('python-bugfixer.chatView.focus');
         }
     );
     context.subscriptions.push(analyzeFromEditorCommand);
@@ -99,6 +109,39 @@ export function activate(context: vscode.ExtensionContext){
         }
     );
     context.subscriptions.push(clearDiagnosticsCommand);
+
+    // Register command to analyze selected code
+    const analyzeSelectionCommand = vscode.commands.registerCommand(
+        'python-bugfixer.analyzeSelection',
+        async () => {
+            const editor = vscode.window.activeTextEditor;
+            if (!editor) {
+                return;
+            }
+
+            const selection = editor.selection;
+            const selectedText = editor.document.getText(selection);
+
+            if (!selectedText.trim()) {
+                vscode.window.showWarningMessage('Please select some code first.');
+                return;
+            }
+
+            // Open chat sidebar
+            await vscode.commands.executeCommand('python-bugfixer.chatView.focus');
+
+            // Analyze the selected code automatically
+            await chatController.analyzeSelection(selectedText);
+        }
+    );
+    context.subscriptions.push(analyzeSelectionCommand);
+
+    // Listen for active editor changes to update file display
+    context.subscriptions.push(
+        vscode.window.onDidChangeActiveTextEditor(() => {
+            chatController.sendCurrentFileInfo();
+        })
+    );
 
     console.log('Python Bug Fixer: Chat participant and editor integrations registered successfully!');
 }
