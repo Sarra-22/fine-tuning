@@ -46,7 +46,7 @@ def extract_fixed_code(response_text):
     match = re.search(pattern, response_text, re.DOTALL)
     return match.group(1).strip() if match else None
 
-def convert_dataset(include_explanations=True):
+def convert_dataset(include_explanations=True, split_train=False):
     dataset = load_dataset("semcoder/PyX-R")
 
     print("extracting and converting examples")
@@ -63,16 +63,14 @@ def convert_dataset(include_explanations=True):
             continue
 
         if include_explanations:
-            root_cause = extract_root_cause(example['response'])
-            bug_fix_explanation = extract_bug_fix_explanation(example['response'])
-            
             instruction = f"Analyze and fix the following buggy Python code:\n\n```python\n{buggy}\n```"
             
             output_parts = []
-            
+            root_cause = extract_root_cause(example['response'])
             if root_cause:
                 output_parts.append(f"Bug Analysis:\n{root_cause}")
             
+            bug_fix_explanation = extract_bug_fix_explanation(example['response'])
             if bug_fix_explanation:
                 output_parts.append(f"\nSolution:\n{bug_fix_explanation}")
             
@@ -85,9 +83,10 @@ def convert_dataset(include_explanations=True):
                 "output": output
             })
         else:
+            instruction = f"Fix the following buggy Python code:\n\n```python\n{buggy}\n```"
             converted.append({
-                "input": buggy,
-                "target": fixed
+                "instruction": instruction,
+                "output": fixed
             })
 
         if (i + 1) % 1000 == 0:
@@ -97,58 +96,67 @@ def convert_dataset(include_explanations=True):
         print("Error: No examples were successfully converted!")
         return
 
-    print(f"\n converted: {len(converted)}/{total_examples} examples ({len(converted)/total_examples*100:.1f}%)")
-    print(f"skipped: {skipped} examples (missing buggy or fixed code)")
-
     # shuffle data for random distribution
     random.seed(42)  # set seed for reproducibility
     random.shuffle(converted)
 
-    # split sizes (80-10-10)
+    # split sizes (80-10-10, with training split into 4 chunks)
     total = len(converted)
     train_size = int(total * 0.8)
     val_size = int(total * 0.1)
 
     # split data
-    train_data = converted[:train_size]
+    train_data_full = converted[:train_size]
     val_data = converted[train_size:train_size + val_size]
     test_data = converted[train_size + val_size:]
 
-    # save with different filenames based on format
-    prefix = "pyx_r_explained" if include_explanations else "pyx_r_code_only"
+    # save training data based on split_train flag
+    if split_train:
+        # split training data into 4 equal chunks
+        chunk_size = train_size // 4
+        train_splits = [
+            train_data_full[0:chunk_size],
+            train_data_full[chunk_size:2*chunk_size],
+            train_data_full[2*chunk_size:3*chunk_size],
+            train_data_full[3*chunk_size:]
+        ]
 
-    save_jsonl("pyx_r_train.jsonl", train_data, "train")
-    save_jsonl("pyx_r_val.jsonl",   val_data,   "validation")
-    save_jsonl("pyx_r_test.jsonl",  test_data,  "test")
+        for i, train_data in enumerate(train_splits, 1):
+            save_jsonl(f"pyx_r_train_{i}.jsonl", train_data, f"train_{i}")
+    else:
+        # save as single training file
+        save_jsonl("pyx_r_train.jsonl", train_data_full, "train")
 
-    # Print statistics
+    save_jsonl("pyx_r_val.jsonl",val_data, "validation")
+    save_jsonl("pyx_r_test.jsonl",test_data,"test")
+
+    # statistics
     print("\n" + "=" * 60)
     print("DATASET STATISTICS")
     print("=" * 60)
     print(f"Total examples: {total}")
-    print(f"Train: {len(train_data)} ({len(train_data)/total*100:.1f}%)")
-    print(f"Validation: {len(val_data)} ({len(val_data)/total*100:.1f}%)")
+    if split_train:
+        print(f"\nTraining splits (4 chunks):")
+        for i, split in enumerate(train_splits, 1):
+            print(f" Train_{i}: {len(split)} ({len(split)/total*100:.1f}%)")
+        print(f"  Total training: {train_size} ({train_size/total*100:.1f}%)")
+    else:
+        print(f"\nTraining: {train_size} ({train_size/total*100:.1f}%)")
+    print(f"\nValidation: {len(val_data)} ({len(val_data)/total*100:.1f}%)")
     print(f"Test: {len(test_data)} ({len(test_data)/total*100:.1f}%)")
     print("=" * 60)
 
     print("\nEXAMPLE OUTPUT:")
     print("=" * 60)
-    if include_explanations:
-        print(f"INSTRUCTION:\n{train_data[0]['instruction'][:200]}\n")
-        print(f"OUTPUT:\n{train_data[0]['output'][:300]}")
+    if split_train:
+        print(f"INSTRUCTION:\n{train_splits[0][0]['instruction'][:200]}\n")
+        print(f"OUTPUT:\n{train_splits[0][0]['output'][:300]}")
     else:
-        print(f"INPUT:\n{train_data[0]['input'][:200]}\n")
-        print(f"TARGET:\n{train_data[0]['target'][:200]}")
+        print(f"INSTRUCTION:\n{train_data_full[0]['instruction'][:200]}\n")
+        print(f"OUTPUT:\n{train_data_full[0]['output'][:300]}")
     print("=" * 60)
 
-    print("\nConversion complete!")
-    print("\nYou can now use these files with the fine-tuning pipeline:")
-    print("python fine_tuning/main.py \\")
-    print("--mode full \\")
-    print("--train-file datasets/pyx_r_train.jsonl \\")
-    print("--val-file datasets/pyx_r_val.jsonl \\")
-    print("--test-file datasets/pyx_r_test.jsonl")
-
+    
 if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Convert PyX-R dataset")
@@ -160,16 +168,24 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--code-only",
-        action="store_true", 
+        action="store_true",
         default=False,
         help="Only include code without explanations"
     )
-    
+    parser.add_argument(
+        "--split-train",
+        action="store_true",
+        default=False,
+        help="Split training data into 4 chunks"
+    )
+
     args = parser.parse_args()
 
     if args.code_only:
         include_explanations = False
     elif args.include_explanations:
         include_explanations = True
-    
-    convert_dataset()
+    else:
+        include_explanations = True
+
+    convert_dataset(include_explanations=include_explanations, split_train=args.split_train)
