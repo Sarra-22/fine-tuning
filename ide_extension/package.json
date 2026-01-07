@@ -17,6 +17,24 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "python-bugfixer-sidebar",
+          "title": "Python Bug Fixer",
+          "icon": "$(bug)"
+        }
+      ]
+    },
+    "views": {
+      "python-bugfixer-sidebar": [
+        {
+          "type": "webview",
+          "id": "python-bugfixer.chatView",
+          "name": "Chat"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "python-bugfixer.openchat",
@@ -25,31 +43,21 @@
       {
         "command": "python-bugfixer.clearDiagnostics",
         "title": "Python Bug Fixer: Clear All Bug Highlights"
-      }
-    ],
-    "chatParticipants": [
+      },
       {
-        "id": "python-bugfixer.chat",
-        "name": "bugfixer",
-        "fullName": "Python Bug Fixer",
-        "description": "Find and fix bugs in Python code",
-        "isSticky": true,
-        "commands": [
-          {
-            "name": "analyze",
-            "description": "Analyze code for potential bugs"
-          },
-          {
-            "name": "fix",
-            "description": "Suggest fixes for detected bugs"
-          },
-          {
-            "name": "explain",
-            "description": "Explain what the bug is and why it happens"
-          }
-        ]
+        "command": "python-bugfixer.analyzeSelection",
+        "title": "Analyze Selected Code with Bug Fixer"
       }
     ],
+    "menus": {
+      "editor/context": [
+        {
+          "when": "editorHasSelection && resourceLangId == python",
+          "command": "python-bugfixer.analyzeSelection",
+          "group": "1_modification"
+        }
+      ]
+    },
     "configuration": {
       "title": "Python Bug Fixer",
       "properties": {
@@ -80,13 +88,13 @@
         },
         "pythonBugFixer.hfModel": {
           "type": "string",
-          "default": "Qwen/Qwen2.5-Coder-0.5B-Instruct",
-          "description": "HuggingFace model ID"
+          "default": "https://YOUR-USERNAME-python-bugfixer.hf.space",
+          "description": "HuggingFace Space URL for your custom model"
         },
         "pythonBugFixer.hfApiKey": {
           "type": "string",
           "default": "",
-          "description": "HuggingFace API key (optional, read from HF_API_KEY env var if not set)"
+          "description": "HuggingFace API key (not needed for public Spaces)"
         }
       }
     }
