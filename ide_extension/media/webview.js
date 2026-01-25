@@ -6,36 +6,30 @@
 (function() {
     const vscode = acquireVsCodeApi();
 
+    // state
+    let uiState = vscode.getState() || {messages: [], currentModelIsBase: false};
+    let currentModelIsBase = uiState.currentModelIsBase;
+
+
     // DOM Elements
     const messageInput = document.getElementById('messageInput');
     const sendButton = document.getElementById('sendButton');
     const chatMessages = document.getElementById('chatMessages');
-    const commandButtons = document.querySelectorAll('[data-command]');
     const currentFileDisplay = document.getElementById('currentFileDisplay');
 
-    // Initialize
+    // init
     function init() {
-        // Event listeners
+        createModelSelector();        
         sendButton.addEventListener('click', handleSend);
-
         messageInput.addEventListener('keydown', (e) => {
-            // Enter to send (Shift+Enter for newline)
+            // tap Enter to send (Shift+Enter for newline)
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 handleSend();
             }
         });
-
-        commandButtons.forEach(btn => {
-            btn.addEventListener('click', () => {
-                handleCommandClick(btn.dataset.command);
-            });
-        });
-
-        // Listen for messages from extension
+        // listen for messages from extension
         window.addEventListener('message', handleExtensionMessage);
-
-        // Show welcome message
         showWelcomeMessage();
     }
 
@@ -46,31 +40,21 @@
         const text = messageInput.value.trim();
         if (!text) return;
 
-        // Send message to extension
+        // send message to extension
         vscode.postMessage({
             type: 'chat',
             text: text
         });
 
-        // Clear input
+        // clear input
         messageInput.value = '';
 
-        // Disable send button temporarily
+        // disable send button temporarily
         sendButton.disabled = true;
         setTimeout(() => {
             sendButton.disabled = false;
             messageInput.focus();
         }, 500);
-    }
-
-    /**
-     * Handle command button click
-     */
-    function handleCommandClick(command) {
-        vscode.postMessage({
-            type: 'command',
-            command: command
-        });
     }
 
     /**
@@ -88,9 +72,24 @@
                 removeProgressMessage();
                 appendMessage('assistant', message.markdown || message.content);
 
+                // Debug: Log what we received
+                console.log('Response received:', {
+                    hasFixedCode: !!message.fixedCode,
+                    hasFileUri: !!message.fileUri,
+                    hasRange: !!message.range,
+                    fixedCodeLength: message.fixedCode?.length,
+                    fileUri: message.fileUri
+                });
+
                 // Add apply fix button if fixedCode is available
                 if (message.fixedCode && message.fileUri) {
-                    addApplyFixButton(message.fileUri, message.fixedCode);
+                    console.log('Adding Apply Fix button');
+                    addApplyFixButton(message.fileUri, message.fixedCode, message.range);
+                } else {
+                    console.log('NOT adding button - missing:', {
+                        fixedCode: !message.fixedCode,
+                        fileUri: !message.fileUri
+                    });
                 }
                 break;
 
@@ -115,13 +114,28 @@
                     currentFileDisplay.textContent = message.content;
                 }
                 break;
+            
+            case 'modelSelected':
+                // Update UI to reflect model selection
+                currentModelIsBase = message.useBaseModel || false;
+                const finetunedBtn = document.getElementById('finetunedBtn');
+                const baseBtn = document.getElementById('baseBtn');
+                
+                if (currentModelIsBase) {
+                    baseBtn.classList.add('active');
+                    finetunedBtn.classList.remove('active');
+                } else {
+                    finetunedBtn.classList.add('active');
+                    baseBtn.classList.remove('active');
+                }
+                break;
         }
 
         scrollToBottom();
     }
 
     /**
-     * Append a message to the chat
+     * append a message to the chat
      */
     function appendMessage(role, content) {
         const messageDiv = document.createElement('div');
@@ -139,6 +153,8 @@
         messageDiv.appendChild(contentDiv);
 
         chatMessages.appendChild(messageDiv);
+        uiState.messages.push({role, content});
+        vscode.setState(uiState);
     }
 
     /**
@@ -195,31 +211,131 @@
     /**
      * Add "Apply Fix" button to the last assistant message
      */
-    function addApplyFixButton(fileUri, fixedCode) {
+    function addApplyFixButton(fileUri, fixedCode, range) {
         const lastMessage = chatMessages.querySelector('.message.assistant:last-child');
-        if (!lastMessage) return;
+        if (!lastMessage) {
+            console.error('No last message found');
+            return;
+        }
+
+        // Check if button already exists
+        const existingActions = lastMessage.querySelector('.message-actions');
+        if (existingActions) {
+            console.log('Button already exists, skipping');
+            return;
+        }
 
         const actionsDiv = document.createElement('div');
         actionsDiv.className = 'message-actions';
+        actionsDiv.style.marginTop = '10px';
 
         const applyButton = document.createElement('button');
         applyButton.className = 'btn-apply-fix';
-        applyButton.textContent = 'Apply Fix to File';
+        applyButton.style.padding = '8px 16px';
+        applyButton.style.backgroundColor = '#007acc';
+        applyButton.style.color = 'white';
+        applyButton.style.border = 'none';
+        applyButton.style.borderRadius = '4px';
+        applyButton.style.cursor = 'pointer';
+        applyButton.style.fontSize = '14px';
+        
+        // Determine button text based on whether we have a range
+        if (range) {
+            applyButton.textContent = 'Apply Fix to Selection';
+        } else {
+            applyButton.textContent = 'Apply Fix to File';
+        }
+        
         applyButton.onclick = () => {
-            vscode.postMessage({
-                type: 'applyFix',
-                fileUri: fileUri,
-                fixedCode: fixedCode
-            });
+            // Disable button immediately to prevent double-clicks
+            applyButton.disabled = true;
+            applyButton.style.opacity = '0.5';
+            applyButton.style.cursor = 'not-allowed';
+            applyButton.textContent = 'Fix Applied';
+            
+            if (range) {
+                // Range-based replacement (selected code only)
+                vscode.postMessage({
+                    type: 'applyFix',
+                    fileUri: fileUri,
+                    fixedCode: fixedCode,
+                    applyMode: 'range',
+                    range: range
+                });
+            } else {
+                // Full file replacement
+                vscode.postMessage({
+                    type: 'applyFix',
+                    fileUri: fileUri,
+                    fixedCode: fixedCode,
+                    applyMode: 'full'
+                });
+            }
         };
 
         actionsDiv.appendChild(applyButton);
         lastMessage.appendChild(actionsDiv);
+        console.log('Button added successfully');
     }
 
     /**
      * Show welcome message
      */
+    /**
+     * Create model selection UI
+     */
+    function createModelSelector() {
+        const container = document.querySelector('.chat-container');
+        
+        const selectorDiv = document.createElement('div');
+        selectorDiv.className = 'model-selector';
+        selectorDiv.innerHTML = `
+            <div class="model-selector-label">Model:</div>
+            <button id="finetunedBtn" class="model-btn active">
+                Fine-tuned Phi-2
+            </button>
+            <button id="baseBtn" class="model-btn">
+                Base Phi-2
+            </button>
+        `;
+        
+        // Insert at the top of chat container
+        container.insertBefore(selectorDiv, chatMessages);
+        
+        // Add event listeners
+        document.getElementById('finetunedBtn').addEventListener('click', () => selectModel(false));
+        document.getElementById('baseBtn').addEventListener('click', () => selectModel(true));
+    }
+    
+    /**
+     * Handle model selection
+     */
+    function selectModel(useBase) {
+        currentModelIsBase = useBase;
+        
+        // Update UI
+        const finetunedBtn = document.getElementById('finetunedBtn');
+        const baseBtn = document.getElementById('baseBtn');
+        
+        if (useBase) {
+            baseBtn.classList.add('active');
+            finetunedBtn.classList.remove('active');
+        } else {
+            finetunedBtn.classList.add('active');
+            baseBtn.classList.remove('active');
+        }
+        
+        // Notify extension
+        vscode.postMessage({
+            type: 'selectModel',
+            useBaseModel: useBase
+        });
+        
+        // Show feedback message
+        const modelName = useBase ? "Base Phi-2" : "Fine-tuned Phi-2 ✨";
+        appendMessage('system', `Switched to ${modelName}`);
+    }
+
     function showWelcomeMessage() {
         const welcomeDiv = document.createElement('div');
         welcomeDiv.className = 'message assistant';
@@ -227,15 +343,14 @@
         const html = `
             <div class="message-role">Python Bug Fixer</div>
             <div class="message-content">
-                <p>Welcome! I can help you find and fix bugs in Python code.</p>
-                <p><strong>Quick start:</strong></p>
+                <p>Welcome! I can help you analyze and fix Python bugs.</p>
+                <p><strong>How to use:</strong></p>
                 <ul>
-                    <li>Open a Python file in the editor</li>
-                    <li>Click <strong>Analyze</strong> to detect bugs</li>
-                    <li>Click <strong>Fix</strong> to get corrected code</li>
-                    <li>Click <strong>Explain</strong> for detailed explanations</li>
+                    <li>Select code in your editor</li>
+                    <li>Right-click → <strong>Analyze with Bug Fixer</strong> or <strong>Fix with Bug Fixer</strong></li>
+                    <li>Or right-click → <strong>Send to Chat</strong> to ask custom questions</li>
                 </ul>
-                <p>You can also type commands like <code>/analyze</code>, <code>/fix</code>, or <code>/explain</code>, or ask me anything about Python!</p>
+                <p>You can also paste code here and ask me questions!</p>
             </div>
         `;
 
