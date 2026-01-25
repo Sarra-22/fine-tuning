@@ -12,40 +12,28 @@ export interface TextRange {
 }
 // message from webview to extension
 export interface WebviewMessage {
-    type: 'chat' | 'command' | 'getFiles' | 'selectFile' | 'applyFix' | 'ready';
+    type: 'chat' | 'command' | 'getFiles' | 'selectFile' | 'applyFix' | 'ready' | 'selectModel';
     text?: string;
-    command?: 'analyze' | 'fix' | 'explain';
+    command?: 'analyze' | 'fix';
     fileUri?: string;
     fixedCode?: string;
     applyMode?: ApplyMode;
     range?: TextRange;
+    useBaseModel?: boolean
 }
 
 // message from extension to webview
 export interface ExtensionMessage {
-    type: 'response' | 'error' | 'progress' | 'fileList' | 'userMessage' | 'setActiveFile' | 'insertCode';
+    type: 'response' | 'error' | 'progress' | 'fileList' | 'userMessage' | 'setActiveFile' | 'insertCode' | 'modelSelected';
     role?: 'user' | 'assistant';
     content?: string;
     markdown?: string;
     detectedBugs?: string[];
     fixedCode?: string;
     fileUri?: string;
-    files?: FileInfo[];
     message?: string;
     troubleshooting?: string[];
     code?: string;
-}
-
-// script information for file picker
-export interface FileInfo {
-    uri: string;
-    name: string;
-    relativePath: string;
-}
-
-// chat message for conversation history
-export interface ChatMessage {
-    role: 'user' | 'assistant';
-    content: string;
-    timestamp: number;
+    range?: TextRange;  // for range-based Apply Fix
+    useBaseModel?: boolean;
 }
