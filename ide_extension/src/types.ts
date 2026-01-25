@@ -12,7 +12,7 @@ export interface TextRange {
 }
 // message from webview to extension
 export interface WebviewMessage {
-    type: 'chat' | 'command' | 'getFiles' | 'selectFile' | 'applyFix' | 'ready' | 'selectModel';
+    type: 'chat' | 'command' | 'getFiles' | 'applyFix' | 'ready' | 'selectModel';
     text?: string;
     command?: 'analyze' | 'fix';
     fileUri?: string;
@@ -24,7 +24,7 @@ export interface WebviewMessage {
 
 // message from extension to webview
 export interface ExtensionMessage {
-    type: 'response' | 'error' | 'progress' | 'fileList' | 'userMessage' | 'setActiveFile' | 'insertCode' | 'modelSelected';
+    type: 'response' | 'error' | 'progress' | 'userMessage' | 'setActiveFile' | 'insertCode' | 'modelSelected';
     role?: 'user' | 'assistant';
     content?: string;
     markdown?: string;

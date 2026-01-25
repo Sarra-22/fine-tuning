@@ -26,9 +26,7 @@ export class BugFixerWebviewProvider implements vscode.WebviewViewProvider {
 
         webviewView.webview.options = {
             enableScripts: true,
-            localResourceRoots: [
-                vscode.Uri.joinPath(this.extensionUri, 'media')
-            ]
+            localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media')]
         };
 
         webviewView.webview.html = this.getHtmlContent(webviewView.webview);
@@ -44,9 +42,7 @@ export class BugFixerWebviewProvider implements vscode.WebviewViewProvider {
         this.chatController.setWebviewProvider(this);
 
         // Send initial file info
-        setTimeout(() => {
-            this.chatController.sendCurrentFileInfo();
-        }, 100);
+        setTimeout(() => this.chatController.sendCurrentFileInfo(), 100);
     }
 
     /**
@@ -70,15 +66,13 @@ export class BugFixerWebviewProvider implements vscode.WebviewViewProvider {
                 case 'command':
                     await this.chatController.handleMessage(message);
                     break;
-
+                case 'selectModel':
+                    await this.chatController.handleMessage(message);
+                    break;
                 case 'applyFix':
                     if (!message.fileUri || !message.fixedCode) return;
                     if (!message.applyMode) {
                         this.postMessage({ type: 'error', message: 'Cannot apply fix: missing applyMode.', troubleshooting: [] });
-                        return;
-                    }
-                    if (message.applyMode === 'full') {
-                        await this.applyFix(message.fileUri, message.fixedCode);
                         return;
                     }
                     if (message.applyMode === 'range') {
@@ -89,6 +83,9 @@ export class BugFixerWebviewProvider implements vscode.WebviewViewProvider {
                         await this.applyFixRange(message.fileUri, message.fixedCode, message.range);
                         return;
                     }
+                default:
+                    await this.chatController.handleMessage(message);
+                    break;
             }
         } catch (error: any) {
             console.error('Error handling webview message:', error);
@@ -126,39 +123,7 @@ export class BugFixerWebviewProvider implements vscode.WebviewViewProvider {
     }
 
     /**
-     * apply llm generated fix to code (whole script)
-     */
-    private async applyFix(fileUriString: string, fixedCode: string): Promise<void> {
-        try {
-            const fileUri = vscode.Uri.parse(fileUriString);
-            const document = await vscode.workspace.openTextDocument(fileUri);
-            const editor = await vscode.window.showTextDocument(document);
-
-            const success = await editor.edit(editBuilder => {
-                const fullRange = new vscode.Range(
-                    document.positionAt(0),
-                    document.positionAt(document.getText().length)
-                );
-                editBuilder.replace(fullRange, fixedCode);
-            });
-
-            if (success) {
-                vscode.window.showInformationMessage('AI fix applied successfully!');
-                this.postMessage({
-                    type: 'response',
-                    role: 'assistant',
-                    markdown: 'Fix applied successfully!'
-                });
-            } else {
-                vscode.window.showErrorMessage('Failed to apply fix.');
-            }
-        } catch (error: any) {
-            vscode.window.showErrorMessage(`Failed to apply fix: ${error.message}`);
-        }
-    }
-
-    /**
-     * generate html content for the webview
+     * get html content for the webview
      */
     private getHtmlContent(webview: vscode.Webview): string {
         const styleUri = webview.asWebviewUri(
@@ -185,21 +150,21 @@ export class BugFixerWebviewProvider implements vscode.WebviewViewProvider {
         <div class="header">
             <h3>Python Bug Fixer</h3>
             <div id="currentFileDisplay" class="current-file-display">No file open</div>
-            <div class="command-buttons">
-                <button class="btn" data-command="analyze" title="Analyze code for bugs">Analyze</button>
-                <button class="btn" data-command="fix" title="Generate bug fixes">Fix</button>
-                <button class="btn" data-command="explain" title="Explain detected bugs">Explain</button>
-            </div>
         </div>
 
-        <!-- Chat Messages Area -->
-        <div id="chatMessages" class="chat-messages" role="log" aria-live="polite"></div>
+        <!-- Chat Container (includes model selector + messages) -->
+        <div class="chat-container">
+            <!-- Model selector will be inserted here by webview.js -->
+            
+            <!-- Chat Messages Area -->
+            <div id="chatMessages" class="chat-messages" role="log" aria-live="polite"></div>
+        </div>
 
         <!-- Input Area -->
         <div class="input-area">
             <textarea
                 id="messageInput"
-                placeholder="Ask about Python code or use /analyze, /fix, /explain commands..."
+                placeholder="Ask questions about Python code or paste code to discuss..."
                 aria-label="Message input"
                 rows="3"
             ></textarea>
