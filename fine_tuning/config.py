@@ -23,21 +23,24 @@ class ModelConfig:
 @dataclass
 class TrainingConfig:
     epochs: int = 3
-    batch_size: int = 4
-    gradient_accumulation_steps: int = 4
+    batch_size: int = 8
+    gradient_accumulation_steps: int = 2
     learning_rate: float = 2e-4
-    max_seq_length: int = 512
+    max_seq_length: int = 768
     lr_scheduler_type: str = "cosine"
     warmup_ratio: float = 0.1
-    logging_steps: int = 10
-    eval_steps: int = 50
-    save_steps: int = 100
-    save_total_limit: int = 2
+    logging_steps: int = 25
+    eval_steps: int = 125
+    save_steps: int = 125
+    save_total_limit: int = 3
     fp16: bool = True
     optim: str = "paged_adamw_8bit"
     load_best_model_at_end: bool = True
     report_to: str = "none"
     push_to_hub: bool = False
+    max_grad_norm: float = 1.0  # gradient clipping
+    weight_decay: float = 0.01  # regularization
+    dataloader_num_workers: int = 2  # parallel data loading
 
 
 @dataclass
@@ -45,19 +48,18 @@ class DataConfig:
     train_file: str = None
     val_file: str = None
     test_file: str = None
-    input_field: str = "input"
-    output_field: str = "target"
+    input_field: str = "instruction"
+    output_field: str = "output"
     instruction_template: str = (
-        "You are a Python bug-fixing assistant.\n"
-        "Fix the following buggy code.\n\n"
-        "### Buggy code:\n{input}\n\n"
-        "### Fixed code:\n{output}"
+        "### instruction:\n{instruction}\n\n"
+        "### output:\n{output}"
     )
 
 
 @dataclass
 class EvaluationConfig:
-    max_new_tokens: int = 200
+    max_input_length: int = 768
+    max_new_tokens: int = 256
     temperature: float = 0.7
     top_p: float = 0.9
     do_sample: bool = True
