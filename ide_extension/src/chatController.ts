@@ -5,7 +5,7 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { WebviewMessage, ChatMessage } from './types';
+import { WebviewMessage, TextRange } from './types';
 import { queryModel, ModelConfig } from './modelClient';
 import { createDiagnostics, parseBugsFromLLM } from './diagnosticsManager';
 import { BugFixCodeActionProvider } from './codeActionProvider';
@@ -13,15 +13,39 @@ import { BugFixerWebviewProvider } from './webviewProvider';
 
 export class ChatController {
     private webviewProvider?: BugFixerWebviewProvider;
-    private conversationHistory: ChatMessage[] = [];
+    private useBaseModel: boolean = false;
+    private readonly state?: vscode.Memento;
+    private static readonly USE_BASE_KEY = 'python-bugfixer.useBaseModel';
 
     constructor(
         private readonly diagnosticCollection: vscode.DiagnosticCollection,
-        private readonly codeActionProvider: BugFixCodeActionProvider
-    ) {}
+        private readonly codeActionProvider: BugFixCodeActionProvider,
+        state?: vscode.Memento
+    ) {
+        this.state = state;
+        this.useBaseModel = this.state?.get<boolean>(ChatController.USE_BASE_KEY, false) ?? false;
+    }
 
     public setWebviewProvider(provider: BugFixerWebviewProvider): void {
         this.webviewProvider = provider;
+
+        // sync UI with persisted selection as soon as the webview is ready
+        this.webviewProvider.postMessage({
+            type: 'modelSelected',
+            useBaseModel: this.useBaseModel
+        });
+    }
+
+    /**
+     * change between base model and fine-tuned model
+     */
+    public async setModelSelection(useBase: boolean): Promise<void> {
+        this.useBaseModel = useBase;
+        const modelName = useBase ? "Base Phi-2" : "Fine-tuned Phi-2";
+        console.log(`Switched to: ${modelName}`);
+
+        // persist selection so context-menu commands and reloads keep the same model
+        await this.state?.update(ChatController.USE_BASE_KEY, useBase);
     }
 
     public sendCurrentFileInfo(): void {
@@ -49,33 +73,26 @@ export class ChatController {
     /**
      * analyze highlighted code
      */
-    public async analyzeSelection(selectedCode: string): Promise<void> {
+    public async analyzeSelection(
+        selectedCode: string,
+        fileUri?: string,
+        range?: TextRange
+    ): Promise<void> {
         if (!this.webviewProvider) {
             return;
         }
 
-        // add highlighted code to chat box
         this.webviewProvider.postMessage({
             type: 'userMessage',
             content: `Analyze this code:\n\`\`\`python\n${selectedCode}\n\`\`\``
         });
-
-        // add to conversation history
-        this.conversationHistory.push({
-            role: 'user',
-            content: selectedCode,
-            timestamp: Date.now()
-        });
-
-        // send progress
         this.webviewProvider.postMessage({
             type: 'progress',
             message: 'Analyzing selected code...'
         });
 
-        // query the model with just the selected code
         const config = this.getModelConfig();
-        const result = await queryModel(selectedCode, 'analyze', config);
+        const result = await queryModel(selectedCode, 'analyze', config, this.useBaseModel);
 
         if (result.error) {
             this.webviewProvider.postMessage({
@@ -86,21 +103,42 @@ export class ChatController {
             return;
         }
 
-        // format and send response (no diagnostics for selection analysis)
-        const formattedResponse = this.formatResponse(result, 'analyze');
+        // diagnostics for selected code if we have bugs and fileUri
+        if (result.detectedBugs.length > 0 && fileUri && range) {
+            try {
+                const uri = vscode.Uri.parse(fileUri);
+                const document = await vscode.workspace.openTextDocument(uri);
+                
+                // parse bugs and map to selected range
+                const bugInfos = parseBugsFromLLM(result.detectedBugs);
+                
+                // adjust line numbers to be within the selected range
+                const adjustedBugs = bugInfos.map(bug => ({
+                    ...bug,
+                    line: range.startLine // default to start of selection
+                }));
+                
+                createDiagnostics(document, adjustedBugs, this.diagnosticCollection);
 
+                if (result.fixedCode) {
+                    this.codeActionProvider.setFixedCode(document.uri, result.fixedCode, range);
+                }
+            } catch (error) {
+                console.error('Failed to create diagnostics:', error);
+            }
+        }
+
+        const formattedResponse = this.formatResponse(result, 'analyze', fileUri);
+
+        // send response with fixedCode for Apply Fix button
         this.webviewProvider.postMessage({
             type: 'response',
             role: 'assistant',
             markdown: formattedResponse,
-            detectedBugs: result.detectedBugs
-        });
-
-        // add to conversation history
-        this.conversationHistory.push({
-            role: 'assistant',
-            content: formattedResponse,
-            timestamp: Date.now()
+            detectedBugs: result.detectedBugs,
+            fixedCode: result.fixedCode,  
+            fileUri: fileUri,  
+            range: range  
         });
     }
 
@@ -114,36 +152,30 @@ export class ChatController {
         }
 
         try {
-            // Echo user message to chat
             if (message.text) {
                 this.webviewProvider.postMessage({
                     type: 'userMessage',
                     content: message.text
                 });
+            }
 
-                // Add to conversation history
-                this.conversationHistory.push({
-                    role: 'user',
-                    content: message.text,
-                    timestamp: Date.now()
+            // all messages are now treated as free form chat
+            // fix commands come from context menu, not typed commands
+            if (message.type === 'chat' && message.text) {
+                await this.processFreeFormChat(message.text);
+            }
+
+            // handle model selection toggle
+            if (message.type === 'selectModel') {
+                await this.setModelSelection(message.useBaseModel ?? false);
+
+                // Echo the selection back to the webview so UI stays in sync
+                this.webviewProvider.postMessage({
+                    type: 'modelSelected',
+                    useBaseModel: this.useBaseModel
                 });
             }
 
-            if (message.type === 'command') {
-                // Explicit command button clicked
-                await this.processCommand(message.command!);
-            } else if (message.type === 'chat') {
-                // Check if text starts with slash command
-                const commandMatch = message.text?.match(/^\/(analyze|fix|explain)\s*/);
-
-                if (commandMatch) {
-                    const command = commandMatch[1] as 'analyze' | 'fix' | 'explain';
-                    await this.processCommand(command);
-                } else {
-                    // Free-form chat
-                    await this.processFreeFormChat(message.text!);
-                }
-            }
         } catch (error: any) {
             console.error('Error handling message:', error);
             this.webviewProvider.postMessage({
@@ -155,48 +187,29 @@ export class ChatController {
     }
 
     /**
-     * Process a structured command (/analyze, /fix, /explain)
+     * fix selected code (called from context menu)
      */
-    private async processCommand(
-        command: 'analyze' | 'fix' | 'explain'
+    public async fixSelection(
+        selectedCode: string,
+        fileUri?: string,
+        range?: TextRange
     ): Promise<void> {
         if (!this.webviewProvider) {
             return;
         }
 
-        // Send progress indicator
-        const taskMessages: Record<string, string> = {
-            'analyze': 'Analyzing code for bugs...',
-            'fix': 'Generating bug fixes...',
-            'explain': 'Explaining detected bugs...'
-        };
-
+        this.webviewProvider.postMessage({
+            type: 'userMessage',
+            content: `Fix this code:\n\`\`\`python\n${selectedCode}\n\`\`\``
+        });
         this.webviewProvider.postMessage({
             type: 'progress',
-            message: taskMessages[command]
+            message: 'Generating fix for selected code...'
         });
 
-        // Get code from active editor
-        const code = await this.getCodeFromActiveEditor();
-        if (!code) {
-            this.webviewProvider.postMessage({
-                type: 'error',
-                message: 'No Python code found. Please select a file or open a Python file in the editor.',
-                troubleshooting: [
-                    'Select a file from the dropdown above',
-                    'Or open a Python file in the editor'
-                ]
-            });
-            return;
-        }
-
-        // Query the model
         const config = this.getModelConfig();
-        const result = await queryModel(code, command, config);
+        const result = await queryModel(selectedCode, 'fix', config, this.useBaseModel);
 
-        console.log('Model result:', result);
-
-        // Handle errors
         if (result.error) {
             this.webviewProvider.postMessage({
                 type: 'error',
@@ -206,79 +219,65 @@ export class ChatController {
             return;
         }
 
-        // Create diagnostics if we have bugs and a document
-        let document: vscode.TextDocument | undefined;
-        if (result.detectedBugs.length > 0) {
-            const editor = vscode.window.activeTextEditor;
-            if (editor && editor.document.languageId === 'python') {
-                document = editor.document;
-                const bugInfos = parseBugsFromLLM(result.detectedBugs);
-                createDiagnostics(document, bugInfos, this.diagnosticCollection);
-
-                // Store fixed code for code action provider
-                if (result.fixedCode) {
-                    this.codeActionProvider.setFixedCode(document.uri, result.fixedCode);
-                }
-            }
-        }
-
-        // Format and send response
-        const formattedResponse = this.formatResponse(result, command, document?.uri.toString());
+        const formattedResponse = this.formatResponse(result, 'fix', fileUri);
 
         this.webviewProvider.postMessage({
             type: 'response',
             role: 'assistant',
             markdown: formattedResponse,
-            detectedBugs: result.detectedBugs,
             fixedCode: result.fixedCode,
-            fileUri: document?.uri.toString()
-        });
-
-        // Add to conversation history
-        this.conversationHistory.push({
-            role: 'assistant',
-            content: formattedResponse,
-            timestamp: Date.now()
+            fileUri: fileUri,
+            range: range
         });
     }
 
     /**
-     * Process free-form chat (general questions, not specific commands)
+     * copy selected code to chat box without analyzing
+     */
+    public sendToChat(selectedCode: string): void {
+        if (!this.webviewProvider) {
+            return;
+        }
+
+        // paste code into chat input box
+        this.webviewProvider.postMessage({
+            type: 'insertCode',
+            code: `\`\`\`python\n${selectedCode}\n\`\`\``
+        });
+    }
+
+    /**
+     * Process free-form chat (general questions)
+     * checks if user is asking to fix/analyze code and formats appropriately
      */
     private async processFreeFormChat(text: string): Promise<void> {
         if (!this.webviewProvider) {
             return;
         }
 
-        // Send progress
         this.webviewProvider.postMessage({
             type: 'progress',
             message: 'Thinking...'
         });
 
-        // Build prompt
-        // If the message contains code (has def/class/import keywords or triple backticks),
-        // treat it as code to analyze, otherwise add file context
-        let prompt = text;
-        const looksLikeCode = /```|^\s*(def|class|import|from|if|for|while)\s/m.test(text);
-
-        if (!looksLikeCode) {
-            // Only add full file context for general questions, not when user sends code
-            const code = await this.getCodeFromActiveEditor();
-            if (code) {
-                const editor = vscode.window.activeTextEditor;
-                if (editor) {
-                    const fileName = path.basename(editor.document.uri.fsPath);
-                    prompt = `Context (from ${fileName}):\n\`\`\`python\n${code}\n\`\`\`\n\nQuestion: ${text}`;
-                }
+        // Detect if user is asking to fix or analyze code
+        const fixPattern = /fix|correct|repair|debug/i;
+        const analyzePattern = /analyze|check|find bugs?|what'?s wrong|issues?/i;
+        const hasCodeBlock = /```python|def\s+\w+|class\s+\w+|import\s+/i.test(text);
+        
+        let task: 'analyze' | 'fix' | 'chat' = 'chat';
+        
+        if (hasCodeBlock) {
+            if (fixPattern.test(text)) {
+                task = 'fix';
+            } else if (analyzePattern.test(text)) {
+                task = 'analyze';
             }
         }
 
-        // Query model with 'chat' task type
         const config = this.getModelConfig();
-        const result = await queryModel(prompt, 'chat', config);
+        const result = await queryModel(text, task, config, this.useBaseModel);
 
-        // Handle errors
         if (result.error) {
             this.webviewProvider.postMessage({
                 type: 'error',
@@ -288,34 +287,25 @@ export class ChatController {
             return;
         }
 
-        // Send response (no diagnostics for free-form chat)
+        // format response based on detected task
+        let formattedResponse: string;
+        if (task === 'fix' || task === 'analyze') {
+            formattedResponse = this.formatResponse(result, task);
+        } else {
+            formattedResponse = result.text;
+        }
+
         this.webviewProvider.postMessage({
             type: 'response',
             role: 'assistant',
-            markdown: result.text
+            markdown: formattedResponse,
+            fixedCode: task === 'fix' || task === 'analyze' ? result.fixedCode : undefined
         });
-
-        // Add to conversation history
-        this.conversationHistory.push({
-            role: 'assistant',
-            content: result.text,
-            timestamp: Date.now()
-        });
-    }
-
-    /**
-     * Get code from active editor
-     */
-    private async getCodeFromActiveEditor(): Promise<string | null> {
-        const editor = vscode.window.activeTextEditor;
-        if (editor && editor.document.languageId === 'python') {
-            return editor.document.getText();
-        }
-        return null;
     }
 
     /**
      * format response based on task type
+     * Backend handles all parsing - we just display the pre-parsed fields
      */
     private formatResponse(result: any, task: string, fileUri?: string): string {
         let markdown = '';
@@ -323,48 +313,56 @@ export class ChatController {
         if (task === 'analyze') {
             markdown += '## Bug Analysis\n\n';
 
-            if (result.detectedBugs.length === 0) {
-                markdown += 'No bugs detected! The code looks good.\n\n';
-                markdown += '**Note:** This is a preliminary analysis. Always test your code thoroughly.\n';
-            } else {
-                markdown += `Found **${result.detectedBugs.length}** potential issue(s):\n\n`;
-                result.detectedBugs.forEach((bug: string, index: number) => {
-                    markdown += `${index + 1}. ${bug}\n`;
-                });
-                markdown += '\n';
-
-                if (fileUri) {
-                    markdown += '---\n\n';
-                    markdown += '**Editor Integration:**\n\n';
-                    markdown += '- Bugs are highlighted with red squiggles in your editor\n';
-                    markdown += '- Check the **Problems panel** (View → Problems) to see all issues\n';
-                    markdown += '- Click the lightbulb on highlighted code for quick fixes\n\n';
-                }
+            if (result.fixedCode) {
+                markdown += '**Fixed Code:**\n\n';
+                markdown += '```python\n' + result.fixedCode + '\n```\n\n';
             }
 
-            markdown += '**Full Analysis:**\n\n';
-            markdown += result.text;
+            if (result.explanation) {
+                markdown += '**Explanation:**\n\n';
+                markdown += result.explanation + '\n\n';
+            }
 
-        } else if (task === 'fix') {
+            if (result.whyFix) {
+                markdown += '**Why the fix works:**\n\n';
+                markdown += result.whyFix + '\n\n';
+            }
+
+            if (result.tests) {
+                markdown += '**Test Cases:**\n\n';
+                markdown += '```python\n' + result.tests + '\n```\n\n';
+            }
+
+            // If no code was generated but model returned text, show it
+            if (!result.fixedCode && !result.explanation && result.text) {
+                markdown += '**Model Response:**\n\n';
+                markdown += result.text + '\n\n';
+            }
+
+            if (fileUri) {
+                markdown += '---\n\n';
+                markdown += 'Click **Apply Fix** below to update your code.\n';
+            }
+        } 
+        else if (task === 'fix') {
             markdown += '## Bug Fix Suggestion\n\n';
 
             if (result.fixedCode) {
                 markdown += '**Fixed Code:**\n\n';
                 markdown += `\`\`\`python\n${result.fixedCode}\n\`\`\`\n\n`;
-                markdown += '**Changes Made:**\n\n';
-                markdown += result.text;
 
                 if (fileUri) {
-                    markdown += '\n\n---\n\n';
-                    markdown += 'Click the **"Apply Fix"** button below to replace your code with the fixed version.\n';
+                    markdown += '---\n\n';
+                    markdown += 'Click **Apply Fix** to update your code.\n';
                 }
             } else {
-                markdown += result.text;
+                markdown += '_No fix could be generated._\n\n';
+                // Show what the model actually said
+                if (result.text) {
+                    markdown += '**Model Response:**\n\n';
+                    markdown += result.text + '\n\n';
+                }
             }
-
-        } else if (task === 'explain') {
-            markdown += '## Bug Explanation\n\n';
-            markdown += result.text;
         }
 
         return markdown;
@@ -375,13 +373,8 @@ export class ChatController {
      */
     private getModelConfig(): ModelConfig {
         const config = vscode.workspace.getConfiguration('pythonBugFixer');
-
         return {
-            backend: config.get<'ollama' | 'huggingface' | 'test'>('backend') || 'test',
-            ollamaUrl: config.get<string>('ollamaUrl') || 'http://localhost:11434',
-            ollamaModel: config.get<string>('ollamaModel') || 'tinyllama:1.1b',
-            hfModel: config.get<string>('hfModel') || 'Qwen/Qwen2.5-Coder-0.5B-Instruct',
-            hfApiKey: config.get<string>('hfApiKey') || ''
+            hfSpaceUrl: config.get<string>('hfSpaceUrl') || 'https://ashkanhsn-phi2-python-bugfixer-api.hf.space'
         };
     }
 
@@ -389,25 +382,35 @@ export class ChatController {
      * make troubleshooting steps based on error
      */
     private getTroubleshootingSteps(error: Error): string[] {
-        const config = this.getModelConfig();
         const errorMessage = error.message.toLowerCase();
 
-        if ((errorMessage.includes('econnrefused') || errorMessage.includes('fetch')) && config.backend === 'ollama') {
+        if (errorMessage.includes('fetch') || errorMessage.includes('network')) {
             return [
-                'Is Ollama running? Try: `ollama serve`',
-                `Is the model downloaded? Try: \`ollama pull ${config.ollamaModel}\``,
-                `Check Ollama URL: ${config.ollamaUrl}`
+                'Check your internet connection',
+                'Verify the HuggingFace Space is running',
+                'Check the Space URL in settings'
             ];
         }
 
-        if (config.backend === 'huggingface') {
+        if (errorMessage.includes('timeout')) {
             return [
-                'Is your HuggingFace API key set?',
-                'Check model name in settings',
-                'Verify API key permissions'
+                'The model is taking too long to respond',
+                'Try with simpler code',
+                'Check if the HuggingFace Space is awake'
             ];
         }
 
-        return ['Check extension logs for details'];
+        if (errorMessage.includes('500') || errorMessage.includes('502')) {
+            return [
+                'HuggingFace Space server error',
+                'Wait a moment and try again',
+                'Check Space logs on HuggingFace'
+            ];
+        }
+
+        return [
+            'Check extension logs for details',
+            'Verify HuggingFace Space URL in settings'
+        ];
     }
 }
