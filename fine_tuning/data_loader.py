@@ -6,11 +6,11 @@ from pathlib import Path
 import argparse
 
 
-def format_prompt(example: Dict, input_field: str = "input", output_field: str = "target") -> Dict:
-    prompt = f"""### Instruct:
+def format_prompt(example: Dict, input_field: str = "instruction", output_field: str = "output") -> Dict:
+    prompt = f"""### instruction:
 {example[input_field]}
 
-### Output:
+### output:
 {example[output_field]}"""
 
     return {"text": prompt}
@@ -51,8 +51,8 @@ def load_datasets(
 def prepare_datasets(
     train_dataset: Dataset,
     val_dataset: Dataset,
-    input_field: str = "input",
-    output_field: str = "target"
+    input_field: str = "instruction",
+    output_field: str = "output"
 ) -> Tuple[Dataset, Dataset]:
     """prepare datasets by formatting prompts.
     returns:
