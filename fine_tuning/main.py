@@ -212,7 +212,6 @@ def main():
 
     print("\n" + "=" * 80)
     print("PHI-2 FINE-TUNING PIPELINE")
-    print("=" * 80)
     print(f"Mode:{args.mode}")
     print("=" * 80 + "\n")
 
@@ -236,23 +235,16 @@ def main():
     # store baseline results
     baseline_metrics = None
 
-    # ========================================================================
-    # MODE: BASELINE ONLY
-    # ========================================================================
+    # BASELINE ONLY
     if args.mode == 'baseline':
         print("Baseline evaluation")
         _, _, test_dataset = load_datasets(test_file=args.test_file)
-
         run_baseline_evaluation(config, test_dataset)
-
-        print("\n" + "=" * 80)
         print("BASELINE EVALUATION COMPLETE")
         print("=" * 80 + "\n")
         return
 
-    # ========================================================================
-    # MODE: TRAIN ONLY
-    # ========================================================================
+    # TRAIN ONLY
     elif args.mode == 'train':
         print("Running training")
         train_dataset, val_dataset, _ = load_datasets(
@@ -261,14 +253,11 @@ def main():
         )
         train_formatted, val_formatted = prepare_datasets(train_dataset, val_dataset)
         run_training_pipeline(config, train_formatted, val_formatted)
-        print("\n" + "=" * 80)
         print("TRAINING COMPLETE")
         print("=" * 80 + "\n")
         return
 
-    # ========================================================================
-    # MODE: EVALUATE ONLY
-    # ========================================================================
+    # EVALUATE ONLY
     elif args.mode == 'evaluate':
         print("fine-tuned model evaluation")
 
@@ -286,14 +275,11 @@ def main():
         tokenizer.padding_side = "right"
 
         run_finetuned_evaluation(config, model, tokenizer, test_dataset)
-        print("\n" + "=" * 80)
         print("EVALUATION COMPLETE")
         print("=" * 80 + "\n")
         return
 
-    # ========================================================================
-    # MODE: FULL PIPELINE
-    # ========================================================================
+    # FULL PIPELINE
     elif args.mode == 'full':
         print("Run full pipeline (baseline + train + evaluate)")
         train_dataset, val_dataset, test_dataset = load_datasets(
@@ -320,7 +306,6 @@ def main():
         if not args.skip_baseline and baseline_metrics:
             print("\n" + "=" * 80)
             print("COMPARISON: BASELINE VS FINE-TUNED")
-            print("=" * 80 + "\n")
 
             compare_metrics(baseline_metrics, finetuned_metrics)
 
@@ -329,8 +314,8 @@ def main():
                 plot_comparison(
                     baseline_metrics,
                     finetuned_metrics,
-                    None,  # No bug types
-                    None,  # No bug types
+                    None,
+                    None,
                     save_path="baseline_vs_finetuned_comparison.png"
                 )
 
