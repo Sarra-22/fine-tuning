@@ -8,17 +8,17 @@ import ast
 import json
 import argparse
 import torch
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict
 from pathlib import Path
-from collections import defaultdict
-from typing import List, Dict, Tuple, Optional, Callable
+from typing import List, Tuple
 from datasets import Dataset, load_dataset
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoModelForCausalLM, AutoTokenizer, AutoConfig
+from peft import PeftModel
 from codebleu import calc_codebleu
 
 from config import Config, EvaluationConfig
 
-
+# =================================== Data Classes ===============================================
 @dataclass
 class EvaluationMetrics:
     """container for evaluation metrics with syntax validation."""
@@ -27,12 +27,24 @@ class EvaluationMetrics:
     jaccard_similarity: float = 0.0
     levenshtein_similarity: float = 0.0
     codebleu_score: float = 0.0
+    ter_score: float = 0.0
     avg_response_length: float = 0.0
     syntax_valid: float = 0.0
     code_extraction_success: float = 0.0
-    pass_at_k: Optional[float] = None
 
+    def to_dict(self) -> dict:
+        return asdict(self)
 
+    def to_json(self, path: str):
+        with open(path, 'w') as f:
+            json.dump(self.to_dict(), f, indent=2)
+
+    @classmethod
+    def from_json(cls, path: str) -> 'EvaluationMetrics':
+        with open(path) as f:
+            return cls(**json.load(f))
+
+# ========================================= Code Extracttion and Validation ==============================
 def extract_code_from_response(response: str) -> str:
     """extract code from response, removing markdown and contamination."""
     code_block_pattern = r'```(?:python)?\s*(.*?)```'
@@ -42,17 +54,29 @@ def extract_code_from_response(response: str) -> str:
         return matches[0].strip()
 
     cleaned = response
-    contamination_markers = [
-        '### Explanation:',
-        '### Exercise',
-        '### Solution:',
-        '### Note:',
-        '### Example:',
-    ]
+    contamination_markers = ['### Explanation:', '### Exercise', '### Solution:', '### Note:', '### Example:']
 
     for marker in contamination_markers:
         if marker in cleaned:
             cleaned = cleaned.split(marker)[0].strip()
+
+    # remove test assertions
+    lines = cleaned.split('\n')
+    solution_lines = []
+    for line in lines:
+        if line.strip().startswith('assert ') or line.strip().startswith('# Testing'):
+            break
+        solution_lines.append(line)
+    cleaned = '\n'.join(solution_lines).strip()
+    
+    # remove trailing incomplete lines (from truncation)
+    if cleaned:
+        lines = cleaned.split('\n')
+        if len(lines) > 1:
+            last_line = lines[-1].strip()
+            if last_line and not any(last_line.endswith(c) for c in [':', ')', ']', '}', '"', "'"]):
+                if '=' in last_line and not last_line.endswith((')', ']', '}', '"', "'")):
+                    cleaned = '\n'.join(lines[:-1]).strip()
 
     return cleaned.strip()
 
@@ -66,13 +90,13 @@ def is_syntactically_valid(code: str) -> bool:
     except Exception:
         return False
 
-
+# ============================================ Model Inference =======================================
 def generate_response(
     model: AutoModelForCausalLM,
     tokenizer: AutoTokenizer,
     instruction: str,
     max_input_length: int = 512,
-    max_new_tokens: int = 200,
+    max_new_tokens: int = 1024,
     temperature: float = None,
     top_p: float = 0.9,
     do_sample: bool = False
@@ -126,36 +150,7 @@ def generate_response(
 
     return decoded
 
-
-def generate_k_responses(
-    model: AutoModelForCausalLM,
-    tokenizer: AutoTokenizer,
-    instruction: str,
-    k: int = 1,
-    max_input_length: int = 512,
-    max_new_tokens: int = 200,
-    temperature: float = 0.8,
-    top_p: float = 0.9,
-) -> List[str]:
-    """Generate k different responses for the same instruction (for pass@k metric)."""
-    responses = []
-
-    for _ in range(k):
-        response = generate_response(
-            model=model,
-            tokenizer=tokenizer,
-            instruction=instruction,
-            max_input_length=max_input_length,
-            max_new_tokens=max_new_tokens,
-            temperature=temperature,
-            top_p=top_p,
-            do_sample=True
-        )
-        responses.append(response)
-
-    return responses
-
-
+# ================================================= Metrics ===============================================
 def tokenize_code(text: str) -> List[str]:
     """Code-aware tokenization that splits on whitespace and punctuation."""
     tokens = re.findall(r'\w+|[^\w\s]', text)
@@ -210,6 +205,78 @@ def compute_normalized_levenshtein(pred: str, ref: str) -> float:
     return 1.0 - (distance / max_len)
 
 
+def compute_token_level_edit_distance(tokens1: List[str], tokens2: List[str]) -> int:
+    """
+    Compute edit distance between two token sequences.
+    Uses dynamic programming (insertions, deletions, substitutions).
+
+    Args:
+        tokens1: First token sequence
+        tokens2: Second token sequence
+
+    Returns:
+        Minimum edit distance (integer)
+    """
+    if len(tokens1) == 0:
+        return len(tokens2)
+    if len(tokens2) == 0:
+        return len(tokens1)
+
+    # Ensure tokens1 is shorter for memory efficiency
+    if len(tokens1) > len(tokens2):
+        return compute_token_level_edit_distance(tokens2, tokens1)
+
+    # Initialize DP row
+    previous_row = list(range(len(tokens2) + 1))
+
+    # Fill DP table row by row
+    for i, token1 in enumerate(tokens1):
+        current_row = [i + 1]
+        for j, token2 in enumerate(tokens2):
+            insertions = previous_row[j + 1] + 1
+            deletions = current_row[j] + 1
+            substitutions = previous_row[j] + (0 if token1 == token2 else 1)
+            current_row.append(min(insertions, deletions, substitutions))
+        previous_row = current_row
+
+    return previous_row[-1]
+
+
+def compute_ter(pred: str, ref: str) -> float:
+    """
+    Compute Translation Edit Rate (TER) between prediction and reference.
+
+    TER = (number of edits) / (reference length)
+    Uses token-level comparison for code-aware evaluation.
+
+    Args:
+        pred: Predicted code string
+        ref: Reference code string
+
+    Returns:
+        TER score where:
+        - 0.0 = perfect match
+        - 1.0 = edits equal reference length
+        - >1.0 = more edits than reference length
+        Note: Lower is better
+    """
+    # Tokenize using existing code-aware tokenizer
+    pred_tokens = tokenize_code(pred)
+    ref_tokens = tokenize_code(ref)
+
+    # Handle edge cases
+    if len(ref_tokens) == 0 and len(pred_tokens) == 0:
+        return 0.0
+    if len(ref_tokens) == 0:
+        return float('inf')  # Cannot normalize by zero
+
+    # Compute edit distance and normalize
+    edit_distance = compute_token_level_edit_distance(pred_tokens, ref_tokens)
+    ter = edit_distance / len(ref_tokens)
+
+    return ter
+
+
 def compute_codebleu(predictions: List[str], references: List[str]) -> float:
     """Compute CodeBLEU score for code similarity."""
     try:
@@ -259,6 +326,7 @@ def compute_metrics(
     exact_matches = 0
     total_jaccard = 0.0
     total_levenshtein = 0.0
+    total_ter = 0.0
     total_length = 0
     syntax_valid_count = 0
     extraction_success_count = 0
@@ -268,7 +336,7 @@ def compute_metrics(
     for pred, ref in zip(predictions, references):
         if clean_predictions:
             cleaned_pred = extract_code_from_response(pred)
-            if cleaned_pred != pred:
+            if cleaned_pred.strip():
                 extraction_success_count += 1
         else:
             cleaned_pred = pred
@@ -283,102 +351,19 @@ def compute_metrics(
 
         total_jaccard += compute_jaccard_similarity(cleaned_pred, ref)
         total_levenshtein += compute_normalized_levenshtein(cleaned_pred, ref)
+        total_ter += compute_ter(cleaned_pred, ref)
         total_length += len(cleaned_pred)
 
     metrics.exact_match = exact_matches / len(predictions) if predictions else 0
     metrics.jaccard_similarity = total_jaccard / len(predictions) if predictions else 0
     metrics.levenshtein_similarity = total_levenshtein / len(predictions) if predictions else 0
+    metrics.ter_score = total_ter / len(predictions) if predictions else 0
     metrics.avg_response_length = total_length / len(predictions) if predictions else 0
     metrics.syntax_valid = syntax_valid_count / len(predictions) if predictions else 0
     metrics.code_extraction_success = extraction_success_count / len(predictions) if predictions else 0
     metrics.codebleu_score = compute_codebleu(cleaned_predictions, references)
 
     return metrics
-
-
-def compute_pass_at_k(
-    k_responses_per_example: List[List[str]],
-    test_functions: List[Callable],
-    k: int = 1
-) -> float:
-    """Compute pass@k metric: percentage of examples where at least one of k generated solutions passes the test."""
-    total_examples = len(k_responses_per_example)
-    passed_examples = 0
-
-    for responses, test_func in zip(k_responses_per_example, test_functions):
-        for response in responses[:k]:
-            cleaned_code = extract_code_from_response(response)
-
-            if not is_syntactically_valid(cleaned_code):
-                continue
-
-            try:
-                if test_func(cleaned_code):
-                    passed_examples += 1
-                    break
-            except Exception:
-                continue
-
-    return passed_examples / total_examples if total_examples > 0 else 0.0
-
-
-def compute_pass_at_k_reference(
-    model,
-    tokenizer,
-    test_dataset,
-    k_values=[1, 5, 10],
-    max_new_tokens=256,
-    use_exact_match=False
-):
-    results = {k: 0 for k in k_values}
-    max_k = max(k_values)
-
-    print(f"\nComputing pass@k on {len(test_dataset)} examples")
-    print(f"Generating up to {max_k} solutions per example")
-    print(f"Match strategy: {'Exact match' if use_exact_match else 'Syntax valid + CodeBLEU > 0.5'}")
-
-    for i, example in enumerate(test_dataset):
-        instruction = example['instruction']
-        reference = example['output']
-
-        responses = generate_k_responses(
-            model,
-            tokenizer,
-            instruction,
-            k=max_k,
-            temperature=0.8,
-            max_new_tokens=max_new_tokens
-        )
-
-        for k in k_values:
-            task_passed = False
-
-            for response in responses[:k]:
-                cleaned = extract_code_from_response(response)
-
-                if not is_syntactically_valid(cleaned):
-                    continue
-
-                if use_exact_match:
-                    if cleaned.strip() == reference.strip():
-                        task_passed = True
-                        break
-                else:
-                    codebleu = compute_codebleu([cleaned], [reference])
-                    if codebleu > 0.5:
-                        task_passed = True
-                        break
-
-            if task_passed:
-                results[k] += 1
-
-        if (i + 1) % 10 == 0:
-            print(f"  Processed {i + 1}/{len(test_dataset)}")
-
-    for k in k_values:
-        results[k] = results[k] / len(test_dataset) if len(test_dataset) > 0 else 0.0
-
-    return results
 
 
 def run_evaluation(
@@ -393,7 +378,6 @@ def run_evaluation(
     """Run evaluation on a test dataset with enhanced metrics."""
     print("=" * 80)
     print(f"{description.upper()}")
-    print("=" * 80)
     print(f"Evaluating on {len(test_dataset)} examples\n")
 
     predictions = []
@@ -440,8 +424,6 @@ def run_evaluation(
                 }, ensure_ascii=False) + '\n')
         print(f"Saved results to {output_file}")
 
-    print("=" * 80 + "\n")
-
     return predictions, references, metrics
 
 
@@ -449,8 +431,8 @@ def print_metrics(
     metrics: EvaluationMetrics,
     title: str = "Evaluation Results"
 ):
-    print(title.upper())
     print("=" * 80)
+    print(title.upper())
     print(f"\nTotal Examples: {metrics.total_examples}")
 
     print(f"\n{'='*30}")
@@ -464,8 +446,6 @@ def print_metrics(
     print("CORRECTNESS METRICS")
     print(f"{'='*30}")
     print(f"-Exact Match: {metrics.exact_match * 100:.2f}%")
-    if metrics.pass_at_k is not None:
-        print(f"-Pass@k: {metrics.pass_at_k * 100:.2f}%")
 
     print(f"\n{'='*30}")
     print("SIMILARITY METRICS")
@@ -473,6 +453,7 @@ def print_metrics(
     print(f"-Jaccard Similarity: {metrics.jaccard_similarity * 100:.2f}%")
     print(f"-Levenshtein Similarity: {metrics.levenshtein_similarity * 100:.2f}%")
     print(f"-CodeBLEU Score: {metrics.codebleu_score * 100:.2f}%")
+    print(f"-TER Score: {metrics.ter_score:.4f}")
 
     print(f"\n{'='*30}")
     print("RESPONSE STATISTICS")
@@ -481,7 +462,6 @@ def print_metrics(
 
     print("=" * 80 + "\n")
 
-
 def compare_metrics(
     baseline_metrics: EvaluationMetrics,
     finetuned_metrics: EvaluationMetrics,
@@ -489,7 +469,6 @@ def compare_metrics(
 ):
     
     print(title.upper())
-    print("=" * 80)
     print(f"\nTotal Examples: {baseline_metrics.total_examples}")
 
     print(f"\n{'Metric':<35} {'Baseline':<15} {'Fine-tuned':<15} {'Improvement':<15}")
@@ -503,12 +482,6 @@ def compare_metrics(
     finetuned_em = finetuned_metrics.exact_match * 100
     improvement_em = finetuned_em - baseline_em
     print(f"{'Exact Match':<35} {baseline_em:>6.2f}% {finetuned_em:>13.2f}% {improvement_em:>13.2f}%")
-
-    if baseline_metrics.pass_at_k is not None and finetuned_metrics.pass_at_k is not None:
-        baseline_pk = baseline_metrics.pass_at_k * 100
-        finetuned_pk = finetuned_metrics.pass_at_k * 100
-        improvement_pk = finetuned_pk - baseline_pk
-        print(f"{'Pass@k':<35} {baseline_pk:>6.2f}% {finetuned_pk:>13.2f}% {improvement_pk:>13.2f}%")
 
     baseline_js = baseline_metrics.jaccard_similarity * 100
     finetuned_js = finetuned_metrics.jaccard_similarity * 100
@@ -525,12 +498,15 @@ def compare_metrics(
     improvement_cb = finetuned_cb - baseline_cb
     print(f"{'CodeBLEU Score':<35} {baseline_cb:>6.2f}% {finetuned_cb:>13.2f}% {improvement_cb:>13.2f}%")
 
+    baseline_ter = baseline_metrics.ter_score
+    finetuned_ter = finetuned_metrics.ter_score
+    improvement_ter = baseline_ter - finetuned_ter  # Inverted: lower is better
+    print(f"{'TER Score':<35} {baseline_ter:>6.4f} {finetuned_ter:>15.4f} {improvement_ter:>15.4f}")
+
     baseline_rl = baseline_metrics.avg_response_length
     finetuned_rl = finetuned_metrics.avg_response_length
     improvement_rl = finetuned_rl - baseline_rl
     print(f"{'Avg Response Length (chars)':<35} {baseline_rl:>6.0f} {finetuned_rl:>17.0f} {improvement_rl:>13.0f}")
-
-    print("\n" + "=" * 80)
 
     critical_improvement = improvement_sv > 0 and (improvement_em > 0 or improvement_cb > 10)
     if critical_improvement:
@@ -551,11 +527,10 @@ def evaluate_on_test_set(
     model_path: str,
     test_file: str,
     baseline_model: str = "microsoft/phi-2",
-    compute_passatk: bool = True,
-    output_dir: str = "./evaluation_results"
+    output_dir: str = "./evaluation_results",
+    skip_baseline: bool = False
 ):
     print("TEST SET EVALUATION")
-    print("="*80)
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -568,48 +543,94 @@ def evaluate_on_test_set(
 
     print("\n" + "="*80)
     print("BASELINE MODEL EVALUATION")
-    print("="*80)
 
-    print(f"Loading baseline model: {baseline_model}")
-    baseline_model_obj = AutoModelForCausalLM.from_pretrained(
-        baseline_model,
-        device_map="auto",
-        trust_remote_code=True
-    )
-    baseline_tokenizer = AutoTokenizer.from_pretrained(
-        baseline_model,
-        trust_remote_code=True
-    )
-    baseline_tokenizer.pad_token = baseline_tokenizer.eos_token
+    if skip_baseline:
+        # Load existing baseline results
+        baseline_results_file = output_dir / "baseline_results.jsonl"
+        if not baseline_results_file.exists():
+            raise FileNotFoundError(
+                f"Cannot skip baseline: {baseline_results_file} not found. "
+                "Run without --skip-baseline first to generate baseline results."
+            )
 
-    baseline_preds, baseline_refs, baseline_metrics = run_evaluation(
-        model=baseline_model_obj,
-        tokenizer=baseline_tokenizer,
-        test_dataset=test_dataset,
-        eval_config=config.evaluation,
-        output_file=str(output_dir / "baseline_results.jsonl"),
-        description="Baseline Model",
-        clean_predictions=True
-    )
+        print(f"Skipping baseline evaluation (loading existing results from {baseline_results_file})")
 
-    print_metrics(baseline_metrics, title="Baseline Results")
+        # Load predictions and references from existing file
+        baseline_predictions = []
+        baseline_references = []
+        with open(baseline_results_file, 'r') as f:
+            for line in f:
+                result = json.loads(line)
+                baseline_predictions.append(result['prediction'])
+                baseline_references.append(result['reference'])
+
+        # Recompute metrics from loaded predictions
+        baseline_metrics = compute_metrics(baseline_predictions, baseline_references)
+        print_metrics(baseline_metrics, title="Baseline Results (from existing file)")
+
+    else:
+        # Run full baseline evaluation
+        print(f"Loading baseline model: {baseline_model}")
+        # Load config and set pad_token_id to fix compatibility issue
+        baseline_config = AutoConfig.from_pretrained(
+            baseline_model,
+            trust_remote_code=True
+        )
+        baseline_config.pad_token_id = baseline_config.eos_token_id
+
+        baseline_model_obj = AutoModelForCausalLM.from_pretrained(
+            baseline_model,
+            config=baseline_config,
+            device_map="auto",
+            trust_remote_code=True
+        )
+        baseline_tokenizer = AutoTokenizer.from_pretrained(
+            baseline_model,
+            trust_remote_code=True
+        )
+        baseline_tokenizer.pad_token = baseline_tokenizer.eos_token
+
+        baseline_predictions, baseline_references, baseline_metrics = run_evaluation(
+            model=baseline_model_obj,
+            tokenizer=baseline_tokenizer,
+            test_dataset=test_dataset,
+            eval_config=config.evaluation,
+            output_file=str(output_dir / "baseline_results.jsonl"),
+            description="Baseline Model",
+            clean_predictions=True
+        )
+
+        print_metrics(baseline_metrics, title="Baseline Results")
 
     print("FINE-TUNED MODEL EVALUATION")
-    print("="*80)
-
     print(f"Load fine-tuned model from {model_path}")
-    finetuned_model = AutoModelForCausalLM.from_pretrained(
-        model_path,
+    print(f"Using base model: {baseline_model}")
+
+    # Load base model first, then apply PEFT adapter
+    # Load config and set pad_token_id to fix compatibility issue
+    finetuned_config = AutoConfig.from_pretrained(
+        baseline_model,
+        trust_remote_code=True
+    )
+    finetuned_config.pad_token_id = finetuned_config.eos_token_id
+
+    base_model = AutoModelForCausalLM.from_pretrained(
+        baseline_model,
+        config=finetuned_config,
         device_map="auto",
         trust_remote_code=True
     )
+
+    # Load PEFT adapter on top of base model
+    finetuned_model = PeftModel.from_pretrained(base_model, model_path)
+
     finetuned_tokenizer = AutoTokenizer.from_pretrained(
-        model_path,
+        baseline_model,
         trust_remote_code=True
     )
     finetuned_tokenizer.pad_token = finetuned_tokenizer.eos_token
 
-    finetuned_preds, finetuned_refs, finetuned_metrics = run_evaluation(
+    finetuned_predictions, finetuned_references, finetuned_metrics = run_evaluation(
         model=finetuned_model,
         tokenizer=finetuned_tokenizer,
         test_dataset=test_dataset,
@@ -620,54 +641,8 @@ def evaluate_on_test_set(
     )
 
     print_metrics(finetuned_metrics, title="Fine-tuned Results")
-
-    if compute_passatk:
-        print("PASS@K EVALUATION")
-        print("="*80)
-
-        print("\nBaseline pass@k:")
-        baseline_passatk = compute_pass_at_k_reference(
-            baseline_model_obj,
-            baseline_tokenizer,
-            test_dataset,
-            k_values=[1, 5, 10],
-            max_new_tokens=config.evaluation.max_new_tokens,
-            use_exact_match=False
-        )
-
-        print("\nFine-tuned pass@k:")
-        finetuned_passatk = compute_pass_at_k_reference(
-            finetuned_model,
-            finetuned_tokenizer,
-            test_dataset,
-            k_values=[1, 5, 10],
-            max_new_tokens=config.evaluation.max_new_tokens,
-            use_exact_match=False
-        )
-
-        baseline_metrics.pass_at_k = baseline_passatk.get(5, 0)
-        finetuned_metrics.pass_at_k = finetuned_passatk.get(5, 0)
-
-        print("PASS@K COMPARISON")
-        print("="*80)
-        print(f"\n{'Metric':<20} {'Baseline':<15} {'Fine-tuned':<15} {'Improvement':<15}")
-        print("-"*80)
-        for k in [1, 5, 10]:
-            baseline_val = baseline_passatk[k] * 100
-            finetuned_val = finetuned_passatk[k] * 100
-            improvement = finetuned_val - baseline_val
-            print(f"Pass@{k:<17} {baseline_val:>6.2f}% {finetuned_val:>13.2f}% {improvement:>13.2f}%")
-
-        passatk_results = {
-            "baseline": baseline_passatk,
-            "finetuned": finetuned_passatk
-        }
-        with open(output_dir / "passatk_results.json", 'w') as f:
-            json.dump(passatk_results, f, indent=2)
-
+    
     print("DETAILED COMPARISON")
-    print("="*80)
-
     compare_metrics(baseline_metrics, finetuned_metrics)
 
     summary = {
@@ -679,38 +654,39 @@ def evaluate_on_test_set(
             "syntax_valid": baseline_metrics.syntax_valid,
             "exact_match": baseline_metrics.exact_match,
             "jaccard_similarity": baseline_metrics.jaccard_similarity,
+            "levenshtein_similarity": baseline_metrics.levenshtein_similarity,
             "codebleu": baseline_metrics.codebleu_score,
+            "ter": baseline_metrics.ter_score,
+            "avg_response_length": baseline_metrics.avg_response_length,
         },
         "finetuned_metrics": {
             "syntax_valid": finetuned_metrics.syntax_valid,
             "exact_match": finetuned_metrics.exact_match,
             "jaccard_similarity": finetuned_metrics.jaccard_similarity,
+            "levenshtein_similarity": finetuned_metrics.levenshtein_similarity,
             "codebleu": finetuned_metrics.codebleu_score,
+            "ter": finetuned_metrics.ter_score,
+            "avg_response_length": finetuned_metrics.avg_response_length,
         },
         "improvements": {
             "syntax_valid": finetuned_metrics.syntax_valid - baseline_metrics.syntax_valid,
             "exact_match": finetuned_metrics.exact_match - baseline_metrics.exact_match,
+            "jaccard_similarity": finetuned_metrics.jaccard_similarity - baseline_metrics.jaccard_similarity,
+            "levenshtein_similarity": finetuned_metrics.levenshtein_similarity - baseline_metrics.levenshtein_similarity,
             "codebleu": finetuned_metrics.codebleu_score - baseline_metrics.codebleu_score,
+            "ter": baseline_metrics.ter_score - finetuned_metrics.ter_score,
         }
     }
-
-    if compute_passatk:
-        summary["baseline_metrics"]["pass_at_k"] = baseline_passatk
-        summary["finetuned_metrics"]["pass_at_k"] = finetuned_passatk
 
     with open(output_dir / "evaluation_summary.json", 'w') as f:
         json.dump(summary, f, indent=2)
 
     print(f"\nAll results saved to {output_dir}/")
-    print("  - baseline_results.jsonl")
-    print("  - finetuned_results.jsonl")
-    if compute_passatk:
-        print("  - passatk_results.json")
-    print("  - evaluation_summary.json")
-
+    print("- baseline_results.jsonl")
+    print("- finetuned_results.jsonl")
+    print("- evaluation_summary.json")
     print("\n" + "="*80)
     print("EVALUATION COMPLETE!")
-    print("="*80)
 
     return baseline_metrics, finetuned_metrics
 
@@ -736,15 +712,15 @@ def main():
         help="Baseline model for comparison (default: microsoft/phi-2)"
     )
     parser.add_argument(
-        "--skip_passatk",
-        action="store_true",
-        help="Skip pass@k computation"
-    )
-    parser.add_argument(
         "--output_dir",
         type=str,
         default="./evaluation_results",
         help="Directory to save evaluation results"
+    )
+    parser.add_argument(
+        "--skip-baseline",
+        action="store_true",
+        help="Skip baseline evaluation (uses existing baseline_results.jsonl)"
     )
 
     args = parser.parse_args()
@@ -753,8 +729,8 @@ def main():
         model_path=args.model_path,
         test_file=args.test_file,
         baseline_model=args.baseline_model,
-        compute_passatk=not args.skip_passatk,
-        output_dir=args.output_dir
+        output_dir=args.output_dir,
+        skip_baseline=args.skip_baseline
     )
 
 
