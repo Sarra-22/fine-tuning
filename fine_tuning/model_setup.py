@@ -9,7 +9,7 @@ from transformers import (
     BitsAndBytesConfig,
 )
 from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
-from trl import SFTTrainer
+from transformers import Trainer, DataCollatorForLanguageModeling
 from datasets import Dataset
 from typing import Tuple
 
@@ -47,7 +47,7 @@ def load_model_and_tokenizer(
         quantization_config=bnb_config,
         device_map="auto",  # automatically distribute model across available devices
         trust_remote_code=True,
-        torch_dtype=torch.float16
+        dtype=torch.float16
     )
 
     # load tokenizer
@@ -63,7 +63,7 @@ def load_model_and_tokenizer(
     # print model size
     model_size_gb = model.get_memory_footprint() / 1e9
     print(f"\nModel loaded successfully")
-    print(f"Model size: {model_size_gb:.2f} GB")
+    print(f"Model size: {model_size_gb:.2f} GB")  
     print(f"Tokenizer loaded")
 
     return model, tokenizer
@@ -103,8 +103,20 @@ def create_trainer(
     val_dataset: Dataset,
     training_config: TrainingConfig,
     model_config: ModelConfig
-) -> SFTTrainer:
-    """create and configure the SFT trainer"""
+) -> Trainer:
+    """create and configure the trainer"""
+
+    def tokenize_function(examples):
+          return tokenizer(
+              examples["text"],
+              truncation=True,
+              max_length=training_config.max_seq_length,
+              padding=True
+          )
+
+    train_tokenized = train_dataset.map(tokenize_function, batched=True)
+    val_tokenized = val_dataset.map(tokenize_function, batched=True)
+    data_collator = DataCollatorForLanguageModeling(tokenizer=tokenizer,mlm=False)
     # training arguments
     training_args = TrainingArguments(
         output_dir=model_config.output_dir,
@@ -129,15 +141,12 @@ def create_trainer(
     )
 
     # trainer
-    trainer = SFTTrainer(
+    trainer = Trainer(
         model=model,
         args=training_args,
-        train_dataset=train_dataset,
-        eval_dataset=val_dataset,
-        tokenizer=tokenizer,
-        dataset_text_field="text",
-        max_seq_length=training_config.max_seq_length,
-        packing=False,
+        train_dataset=train_tokenized,
+        eval_dataset=val_tokenized,
+        data_collator=data_collator,
     )
 
     print("\nTrainer initialized successfully")
@@ -165,10 +174,10 @@ def save_model(model: AutoModelForCausalLM, tokenizer: AutoTokenizer, output_dir
     print("SAVING MODEL")
     print("=" * 80)
 
-    print(f"save LoRA adapters to {output_dir}...")
+    print(f"save LoRA adapters to {output_dir}")
     model.save_pretrained(output_dir)
 
-    print(f"save tokenizer to {output_dir}...")
+    print(f"save tokenizer to {output_dir}")
     tokenizer.save_pretrained(output_dir)
 
     print(f"\nModel and tokenizer saved to {output_dir}")
