@@ -314,8 +314,6 @@ def main():
                 plot_comparison(
                     baseline_metrics,
                     finetuned_metrics,
-                    None,
-                    None,
                     save_path="baseline_vs_finetuned_comparison.png"
                 )
 
