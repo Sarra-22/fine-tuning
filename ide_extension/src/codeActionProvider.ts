@@ -1,6 +1,6 @@
 /**
  * Code Action Provider - Provides the lightbulb quick fixes
- * When user clicks on a diagnostic, they can see "Apply AI Fix" option as acttion button
+ * When user clicks on a diagnostic, they can see "Apply AI Fix" option as action button
  */
 
 import * as vscode from 'vscode';
@@ -10,9 +10,10 @@ export class BugFixCodeActionProvider implements vscode.CodeActionProvider {
         vscode.CodeActionKind.QuickFix
     ];
 
-    // store the fixed code globally (will be set when analysis completes)
+    // store the fixed code and range (will be set when analysis completes)
     private fixedCode: string | undefined;
     private targetDocument: vscode.Uri | undefined;
+    private targetRange: vscode.Range | undefined;
 
     /**
      * Provide code actions for diagnostics
@@ -59,7 +60,7 @@ export class BugFixCodeActionProvider implements vscode.CodeActionProvider {
         action.command = {
             command: 'python-bugfixer.applyFix',
             title: 'Apply AI Fix',
-            arguments: [document.uri, this.fixedCode]
+            arguments: [document.uri, this.fixedCode, this.targetRange]
         };
 
         action.isPreferred = true;
@@ -85,11 +86,25 @@ export class BugFixCodeActionProvider implements vscode.CodeActionProvider {
     }
 
     /**
-     * update the fixed code (called from chat handler after model responds)
+     * update the fixed code and range (called from chat handler after model responds)
      */
-    public setFixedCode(documentUri: vscode.Uri, fixedCode: string | undefined): void {
+    public setFixedCode(
+        documentUri: vscode.Uri, 
+        fixedCode: string | undefined, 
+        range?: { startLine: number; startChar: number; endLine: number; endChar: number }
+    ): void {
         this.targetDocument = documentUri;
         this.fixedCode = fixedCode;
+        
+        // Convert range object to vscode.Range
+        if (range) {
+            this.targetRange = new vscode.Range(
+                new vscode.Position(range.startLine, range.startChar),
+                new vscode.Position(range.endLine, range.endChar)
+            );
+        } else {
+            this.targetRange = undefined;
+        }
     }
 
     /**
@@ -98,5 +113,6 @@ export class BugFixCodeActionProvider implements vscode.CodeActionProvider {
     public clearFixedCode(): void {
         this.fixedCode = undefined;
         this.targetDocument = undefined;
+        this.targetRange = undefined;
     }
 }

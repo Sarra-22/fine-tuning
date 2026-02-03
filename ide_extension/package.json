@@ -1,92 +1,104 @@
 {
   "name": "python-bugfixer",
   "displayName": "Python Bug Fixer",
-  "description": "AI-powered bug detection and fix suggestion for Python code",
-  "version": "0.1.0",
-  "publisher": "Team-Berlin",
+  "description": "AI-powered Python bug detection and fixing using fine-tuned Phi-2",
+  "version": "1.0.0",
+  "publisher": "your-publisher-name",
   "engines": {
-    "vscode": "^1.104.0"
+    "vscode": "^1.75.0"
   },
   "categories": [
-    "AI",
     "Programming Languages",
+    "Machine Learning",
     "Linters"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onLanguage:python"
   ],
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
       {
         "command": "python-bugfixer.openchat",
-        "title": "Python Bug Fixer: Open Chat"
+        "title": "Open Python Bug Fixer Chat",
+        "category": "Python Bug Fixer"
+      },
+      {
+        "command": "python-bugfixer.analyzeSelection",
+        "title": "🔍 Analyze with Bug Fixer",
+        "category": "Python Bug Fixer"
+      },
+      {
+        "command": "python-bugfixer.fixSelection",
+        "title": "🔧 Fix with Bug Fixer",
+        "category": "Python Bug Fixer"
+      },
+      {
+        "command": "python-bugfixer.sendToChat",
+        "title": "💬 Send to Bug Fixer Chat",
+        "category": "Python Bug Fixer"
+      },
+      {
+        "command": "python-bugfixer.applyFix",
+        "title": "Apply AI Fix",
+        "category": "Python Bug Fixer"
+      },
+      {
+        "command": "python-bugfixer.analyzeFromEditor",
+        "title": "Analyze with AI",
+        "category": "Python Bug Fixer"
       },
       {
         "command": "python-bugfixer.clearDiagnostics",
-        "title": "Python Bug Fixer: Clear All Bug Highlights"
+        "title": "Clear Bug Highlights",
+        "category": "Python Bug Fixer"
       }
     ],
-    "chatParticipants": [
-      {
-        "id": "python-bugfixer.chat",
-        "name": "bugfixer",
-        "fullName": "Python Bug Fixer",
-        "description": "Find and fix bugs in Python code",
-        "isSticky": true,
-        "commands": [
-          {
-            "name": "analyze",
-            "description": "Analyze code for potential bugs"
-          },
-          {
-            "name": "fix",
-            "description": "Suggest fixes for detected bugs"
-          },
-          {
-            "name": "explain",
-            "description": "Explain what the bug is and why it happens"
-          }
-        ]
-      }
-    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "python-bugfixer.analyzeSelection",
+          "when": "editorHasSelection && editorLangId == python",
+          "group": "bugfixer@1"
+        },
+        {
+          "command": "python-bugfixer.fixSelection",
+          "when": "editorHasSelection && editorLangId == python",
+          "group": "bugfixer@2"
+        },
+        {
+          "command": "python-bugfixer.sendToChat",
+          "when": "editorHasSelection && editorLangId == python",
+          "group": "bugfixer@3"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "python-bugfixer",
+          "title": "Python Bug Fixer",
+          "icon": "$(bug)"
+        }
+      ]
+    },
+    "views": {
+      "python-bugfixer": [
+        {
+          "type": "webview",
+          "id": "python-bugfixer.chatView",
+          "name": "Chat",
+          "contextualTitle": "Python Bug Fixer"
+        }
+      ]
+    },
     "configuration": {
       "title": "Python Bug Fixer",
       "properties": {
-        "pythonBugFixer.backend": {
+        "pythonBugFixer.hfSpaceUrl": {
           "type": "string",
-          "enum": [
-            "test",
-            "ollama",
-            "huggingface"
-          ],
-          "default": "test",
-          "enumDescriptions": [
-            "Test mode: Uses mock responses to test extension features without an LLM",
-            "Ollama: Local LLM server (requires ollama running)",
-            "HuggingFace: Cloud API (requires API key)"
-          ],
-          "description": "Model backend to use. Use 'test' mode to verify extension features work before connecting your LLM."
-        },
-        "pythonBugFixer.ollamaUrl": {
-          "type": "string",
-          "default": "http://localhost:11434",
-          "description": "Ollama server URL"
-        },
-        "pythonBugFixer.ollamaModel": {
-          "type": "string",
-          "default": "tinyllama:1.1b",
-          "description": "Ollama model name (will be replaced with the fine tuned model)"
-        },
-        "pythonBugFixer.hfModel": {
-          "type": "string",
-          "default": "Qwen/Qwen2.5-Coder-0.5B-Instruct",
-          "description": "HuggingFace model ID"
-        },
-        "pythonBugFixer.hfApiKey": {
-          "type": "string",
-          "default": "",
-          "description": "HuggingFace API key (optional, read from HF_API_KEY env var if not set)"
+          "default": "https://ashkanhsn-phi2-python-bugfixer-api.hf.space",
+          "description": "HuggingFace Space URL for the bug fixer model"
         }
       }
     }
@@ -95,20 +107,20 @@
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "pretest": "npm run compile",
+    "pretest": "npm run compile && npm run lint",
     "lint": "eslint src --ext ts",
-    "package": "vsce package"
+    "test": "node ./out/test/runTest.js"
   },
   "devDependencies": {
-    "@types/node": "^20.x",
-    "@types/vscode": "^1.104.0",
-    "@typescript-eslint/eslint-plugin": "^6.x",
-    "@typescript-eslint/parser": "^6.x",
-    "eslint": "^8.x",
-    "typescript": "^5.3.0",
-    "@vscode/vsce": "^2.22.0"
+    "@types/node": "16.x",
+    "@types/node-fetch": "^2.6.13",
+    "@types/vscode": "^1.75.0",
+    "@typescript-eslint/eslint-plugin": "^5.45.0",
+    "@typescript-eslint/parser": "^5.45.0",
+    "eslint": "^8.28.0",
+    "typescript": "^4.9.3"
   },
-  "keywords": ["BugFixer","copilot"],
-  "author": "TUM/Team-Berlin",
-  "license": "ISC"
+  "dependencies": {
+    "node-fetch": "^2.7.0"
+  }
 }

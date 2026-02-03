@@ -1,0 +1,632 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{listings}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\begin{document}
+
+\title{Fine-Tuning Small Language Models\\ for Automated Python Bug Repair\\
+\thanks{}
+}
+
+\author{\IEEEauthorblockN{1\textsuperscript{st} Ashkan Hassani}
+\IEEEauthorblockA{\textit{Chair of Software Engineering} \\
+\textit{School of Computation, Information and Technology}\\
+Technical University of Munich, Germany}
+\and
+\IEEEauthorblockN{2\textsuperscript{nd} Sarra Ouertani}
+\IEEEauthorblockA{\textit{Chair of Software Engineering} \\
+\textit{School of Computation, Information and Technology}\\
+Technical University of Munich, Germany}
+\and
+\IEEEauthorblockN{3\textsuperscript{rd} Hanin Ben Fkih}
+\IEEEauthorblockA{\textit{Chair of Software Engineering} \\
+\textit{School of Computation, Information and Technology}\\
+Technical University of Munich, Germany}
+\and
+% \IEEEauthorblockN{4\textsuperscript{th} Mohammad Kasra Habib}
+% \IEEEauthorblockA{\textit{Chair of Software Engineering} \\
+% \textit{School of Computation, Information and Technology}\\
+% Technical University of Munich, Germany}
+% \and
+% \IEEEauthorblockN{5\textsuperscript{th} Tobias Eisenreich}
+% \IEEEauthorblockA{\textit{Chair of Software Engineering} \\
+% \textit{School of Computation, Information and Technology}\\
+% Technical University of Munich, Germany}
+}
+
+% \author{
+% \IEEEauthorblockN{
+% Ashkan Hassani,
+% Sarra Ouertani,
+% Hanin Ben Fkih,
+% Mohammad Kasra Habib,
+% Tobias Eisenreich
+% }
+% \IEEEauthorblockA{
+% \textit{Chair of Software Engineering}\\
+% \textit{School of Computation, Information and Technology}\\
+% \textit{Technical University of Munich}\\
+% Munich, Germany
+% }
+% }
+
+\maketitle
+
+\begin{abstract}
+We fine-tune microsoft/phi-2, a 2.7B parameter language model, for automated Python bug fixing using the PyX-R dataset of buggy and corrected code pairs.
+In preliminary experiments, we evaluated seven candidate models (220M–2.7B parameters) and selected Phi-2 based on its capacity for improvement and baseline code comprehension.
+We also compared several bug-fix datasets, selecting PyX-R for its structured examples and diverse bug types.
+The fine-tuned model is evaluated using multiple metrics including exact match, CodeBLEU, syntax validity, Jaccard similarity, Levenshtein distance, and Translation Error Rate (TER).
+Results show consistent improvement over the base model, with CodeBLEU increasing from 43.8\% to 82.9\% and syntax validity improving from 62.7\% to 74.3\%.
+We integrate the fine-tuned model into a Visual Studio Code extension that provides real-time bug detection and repair suggestions.
+We discuss challenges encountered during training and lessons learned regarding dataset quality, prompt engineering, and evaluation methodology.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Automated Program Repair, Large Language Models, Fine-tuning, LoRA, Code Generation
+\end{IEEEkeywords}
+
+\section{Introduction}
+Bugs are an inevitable part of software development, and fixing them can be time-consuming and error-prone. 
+Studies estimate that debugging accounts for 35-50\% of total development time \cite{b1}.
+Automated Program Repair (APR) systems have the potential to assist developers, improving both productivity and code quality.
+
+Recent advances in Large Language Models (LLMs) have transformed the APR landscape.
+Models such as GPT-4, Code Llama, and StarCoder have demonstrated impressive code generation and repair capabilities \cite{b2},\cite{b3}.
+However, deploying these large models presents practical challenges including high computational costs, latency issues, and infrastructure requirements that limit their integration into everyday developer tools.
+Moreover, bug fixing is a well-defined task with clear evaluation criteria, making it suitable for measuring the effectiveness of fine-tuning approaches.
+
+In this project, we focus on fine-tuning microsoft/phi-2, a 2.7B parameter language model that demonstrates code comprehension but performs inconsistently on bug repair tasks in its base form.
+The goal of this work is to demonstrate that parameter-efficient fine-tuning can significantly improve a model's ability to repair code bugs compared to its baseline performance, while remaining deployable on accessible hardware.
+
+This paper makes three contributions.
+First, we present a systematic comparison of seven language models and three datasets for Python bug fixing, providing insights into model and data selection criteria.
+Second, we demonstrate that QLoRA fine-tuning of a 2.7B parameter model achieves substantial bug-fixing improvement while requiring only a single GPU.
+Third, we deploy the fine-tuned model via a FastAPI backend serving two client applications: a Visual Studio Code extension for IDE integration and a web interface providing bug repair with explanations.
+\section{Development Process}
+
+\subsection{Model Selection}
+% In the initial phase, we evaluated multiple language models of varying sizes on a standardized set of buggy Python code snippets to assess their baseline bug-fixing capabilities.
+% Our selection criteria required models that were: (1) capable of understanding code structure, (2) poor at bug fixing without fine-tuning, (3) responsive to instruction-following, and (4) small enough for efficient fine-tuning on limited hardware.
+% Large models such as GPT-4 were excluded as they already perform well at bug detection and correction, limiting the potential for demonstrable improvement. 
+% Very small models showed insufficient code understanding, raising concerns about their improvability.
+% The models evaluated were:
+% \begin{itemize}
+%     \item Salesforce/codet5-base and codet5p-770m
+%     \item TinyLlama/TinyLlama-1.1B-Chat-v1.0
+%     \item deepseek-ai/deepseek-coder-1.3b-instruct
+%     \item Qwen/Qwen2.5-0.5B-Instruct and Qwen2.5-1.5B-Instruct
+%     \item microsoft/phi-2
+% \end{itemize}
+
+% \begin{table}[htbp]
+%     \caption{Model Selection Results}
+%     \label{tab:model_selection}
+%     \centering
+%     \begin{tabular}{|l|c|c|c|c|}
+%         \hline
+%             \textbf{Model} & \textbf{Size} & \textbf{Logic} & \textbf{Syntax} & \textbf{Result} \\
+%         \hline
+%             CodeT5-base & -- & $\times$ & $\times$ & Rejected \\
+%             CodeT5p-770m & 770M & $\times$ & $\times$ & Rejected \\
+%             TinyLlama-1.1B & 1.1B & $\times$ & $\checkmark$ & Too chatty \\
+%             DeepSeek-1.3B & 1.3B & $\triangle$ & $\checkmark$ & Viable \\
+%             Qwen2.5-0.5B & 0.5B & $\times$ & $\triangle$ & Too small \\
+%             Qwen2.5-1.5B & 1.5B & $\checkmark$ & $\checkmark$ & Viable \\
+%             \textbf{Phi-2} & \textbf{2.7B} & $\checkmark$ & $\checkmark$ & \textbf{Selected} \\
+%         \hline
+%     \end{tabular}
+% \end{table}
+
+% Microsoft's Phi-2 demonstrated the most promising characteristics. 
+% Before fine-tuning, it functioned as a ``Python syntax checker,'' catching crash-causing bugs like IndexError and NoneType errors. After fine-tuning, it became a ``logic debugger,'' learning to identify and fix deeper logical errors such as incorrect conditions in is\_even functions. 
+% This transformation indicated strong improvability while maintaining code understanding, making it our preferred choice.
+
+In the initial phase, we evaluated seven language models on a standardized set of buggy Python code snippets covering common error types: division by zero, off-by-one indexing, missing return statements, variable typos, and incorrect logic conditions.
+Our selection criteria required models that were: (1) capable of understanding code structure, (2) limited in bug-fixing ability without fine-tuning, (3) responsive to instruction-following, and (4) small enough for efficient fine-tuning on limited hardware.
+Logic refers to the model's ability to identify semantic errors such as incorrect conditions; Syntax indicates whether the model produced valid, parseable Python code.
+
+Large models such as GPT-4 were excluded because their strong baseline performance leaves limited room for measurable improvement through fine-tuning.
+Very small models showed insufficient code understanding, suggesting limited capacity for improvement.
+
+The evaluated models included CodeT5-base (220M), CodeT5p-770m (770M), TinyLlama-1.1B, DeepSeek-Coder-1.3B, Qwen2.5-0.5B, Qwen2.5-1.5B, and Phi-2 (2.7B).
+Table~\ref{tab:model_selection} summarizes the evaluation results.
+CodeT5 variants produced malformed outputs, including non-Python code.
+TinyLlama generated syntactically valid code but exhibited excessive verbosity.
+Qwen2.5-0.5B showed inconsistent behavior, occasionally hallucinating incorrect fixes.
+Both DeepSeek-Coder-1.3B and Qwen2.5-1.5B performed adequately, but Phi-2 demonstrated the strongest combination of code comprehension and explanatory capability.
+
+\begin{table}[htbp]
+    \caption{Model Selection Results}
+    \label{tab:model_selection}
+    \centering
+    \begin{tabular}{|l|c|c|c|c|}
+        \hline
+        \textbf{Model} & \textbf{Size} & \textbf{Logic} & \textbf{Syntax} & \textbf{Result} \\
+        \hline
+        CodeT5-base & 220M & $\times$ & $\times$ & Rejected \\
+        CodeT5p-770m & 770M & $\times$ & $\times$ & Rejected \\
+        TinyLlama-1.1B & 1.1B & $\times$ & $\checkmark$ & Too verbose \\
+        DeepSeek-1.3B & 1.3B & $\triangle$ & $\checkmark$ & Viable \\
+        Qwen2.5-0.5B & 0.5B & $\times$ & $\triangle$ & Inconsistent \\
+        Qwen2.5-1.5B & 1.5B & $\checkmark$ & $\checkmark$ & Viable \\
+        \textbf{Phi-2} & \textbf{2.7B} & $\checkmark$ & $\checkmark$ & \textbf{Selected} \\
+        \hline
+        \multicolumn{5}{l}{\small $\checkmark$ = consistent, $\triangle$ = partial, $\times$ = failed}
+    \end{tabular}
+\end{table}
+
+Microsoft's Phi-2 demonstrated the most promising characteristics for our fine-tuning objective.
+In its base form, Phi-2 primarily detected surface-level errors such as IndexError and NoneType exceptions, effectively functioning as a syntax checker.
+However, it failed to identify deeper logical errors, such as incorrect boundary conditions in conditional statements.
+After fine-tuning, the model learned to recognize and correct semantic bugs, including faulty logic in functions like \texttt{is\_even} where it changed \texttt{n \% 2 == 1} to \texttt{n \% 2 == 0}.
+This transformation from detecting runtime errors to fixing logical mistakes indicated strong responsiveness to training.
+Additionally, Phi-2 produced clean, Pythonic code and provided clear explanations, making it preferable over other viable candidates for integration into developer tools.
+
+\subsection{Dataset Selection}
+% For training data, we searched for publicly available datasets containing Python buggy code snippets paired with corrected versions. 
+% The datasets considered were:
+% \begin{itemize}
+%     \item \textbf{Muennighoff/quixbugs}: A small dataset of only 40 examples. While insufficient for training, it proved useful for initial prototyping and evaluation.
+%     \item \textbf{Muennighoff/python-bugs}: A collection of buggy Python code paired with corrections, focusing primarily on binary operator errors. With approximately 100 usable examples after preprocessing, it was too small for effective fine-tuning.
+%     \item \textbf{soarsmu/BugsInPy}: A dataset of 493 real bugs extracted from 17 Python projects including pandas, keras, and youtube-dl \cite{b4}. Initial experiments revealed data contamination issues—54.2\% of test examples contained information that leaked during training. Models trained on this data achieved only 1.7\% syntax validity, producing outputs contaminated with explanatory artifacts.
+%     \item \textbf{semcoder/PyX-R}: A dataset curated specifically for Python bug fixing with diverse bug types \cite{b5}. After cleaning and splitting, it provided 4,546 training examples, 568 validation examples, and 569 test examples.
+% \end{itemize}
+
+% We conducted comparative experiments using consistent evaluation metrics. 
+% As shown in Table II, PyX-R consistently yielded the best performance, providing both sufficient scale and diversity of bug types.
+
+% \begin{table}[htbp]
+%     \caption{Dataset Comparison Results}
+%     \label{tab:dataset_comparison}
+%     \centering
+%     \begin{tabular}{|l|c|c|c|c|}
+%         \hline
+%             \textbf{Dataset} & \textbf{Size} & \textbf{CodeBLEU} & \textbf{Syntax Valid} & \textbf{Issue} \\
+%         \hline
+%             Muennighoff & 798 & 79.9\% & 36.6\%$\downarrow$ & Forgetting \\
+%             \textbf{PyX-R} & \textbf{4,546} & \textbf{82.9\%} & \textbf{74.3\%}$\uparrow$ & \textbf{Selected} \\
+%         \hline
+%     \end{tabular}
+    
+%     \vspace{1mm}
+%     \footnotesize
+%     $\downarrow$ indicates deterioration from baseline (46.5\%). $\uparrow$ indicates improvement from baseline (62.7\%).
+% \end{table}
+
+% The PyX-R dataset was split by problem ID (not by individual examples) to prevent data leakage, with an 80/10/10 train/validation/test ratio.
+
+For training data, we evaluated publicly available datasets containing Python buggy code paired with corrected versions. 
+Our experiments revealed that dataset characteristics dramatically affect not only performance metrics but also fundamental model behavior.
+\begin{itemize}
+    \item \textbf{Muennighoff/python-bugs}: A collection of approximately 1,000 buggy Python snippets focusing primarily on binary operator errors (e.g., \texttt{==} vs \texttt{!=}, \texttt{and} vs \texttt{or}). 
+        We trained on 523 examples with augmented prompts and evaluated on 101 held-out examples. 
+        Despite substantial improvements in similarity metrics (CodeBLEU: 53.7\% $\rightarrow$ 79.9\%), fine-tuning caused \emph{catastrophic forgetting}: syntax validity decreased from 46.5\% to 36.6\%, TER worsened from 0.82 to 1.30, and response length nearly doubled (327 to 630 characters). 
+        This pattern (improved token similarity but degraded code quality) indicates the model learned superficial patterns while losing general Python competence.
+    \item \textbf{soarsmu/BugsInPy}: A dataset of real bugs extracted from 17 major Python projects including pandas, keras, and youtube-dl \cite{b4}. 
+        We extracted 959 training examples in unified diff format. Although CodeBLEU improved substantially (40.4\% to 68.9\%), syntax validity collapsed to just 1.7\%; only 2 of 118 test outputs produced valid Python. 
+        Analysis revealed 54.2\% of outputs contained training data artifacts (\texttt{\#\#\# Explanation:} headers from educational content mixed into the dataset), indicating the model memorized formatting patterns rather than learning bug-fixing logic.
+    \item \textbf{semcoder/PyX-R}: A dataset curated specifically for Python code repair with diverse, well-structured bug-fix pairs \cite{b5}. 
+    After splitting by problem ID to prevent data leakage (80/10/10 ratio), it provided 4,546 training examples, 568 validation examples, and 569 test examples. 
+    As shown in Table~\ref{tab:dataset_comparison}, PyX-R achieved the best results across all metrics while \emph{improving} syntax validity, demonstrating genuine learning rather than pattern memorization.
+\end{itemize}
+
+% \begin{table}[htbp]
+%     \caption{Dataset Comparison Results}
+%     \label{tab:dataset_comparison}
+%     \centering
+%     \begin{tabular}{|l|c|c|c|c|c|}
+%         \hline
+%         \textbf{Dataset} & \textbf{Train} & \textbf{Test} & \textbf{CodeBLEU} & \textbf{Syntax} & \textbf{Outcome} \\
+%         \hline
+%         Muennighoff & 523 & 101 & 79.9\% & 36.6\%$\downarrow$ & Forgetting \\
+%         BugsInPy & 959 & 118 & 68.9\% & 1.7\%$\downarrow$ & Contaminated \\
+%         \textbf{PyX-R} & \textbf{4,546} & \textbf{569} & \textbf{82.6\%} & \textbf{75.0\%}$\uparrow$ & \textbf{Selected} \\
+%         \hline
+%     \end{tabular}
+    
+%     \vspace{1mm}
+%     \footnotesize
+%     Baseline syntax validity: 46.5\% (Muennighoff), 40.4\% (BugsInPy), 44.8\% (PyX-R). \\
+%     $\downarrow$ = deteriorated from baseline, $\uparrow$ = improved from baseline.
+% \end{table}
+
+\begin{table}[htbp]
+    \caption{Dataset Comparison Results}
+    \label{tab:dataset_comparison}
+    \centering
+    \begin{tabular}{|l|c|c|c|c|c|}
+        \hline
+        \textbf{Dataset} & \textbf{Train} & \textbf{Test} & \textbf{CodeBLEU} & \textbf{Syntax} & \textbf{Outcome} \\
+        \hline
+        Muennighoff & 523 & 101 & 79.9\% & 36.6\%$\downarrow$ & Forgetting \\
+        BugsInPy & 959 & 118 & 68.9\% & 1.7\%$\downarrow$ & Contaminated \\
+        \textbf{PyX-R} & \textbf{4,546} & \textbf{569} & \textbf{82.9\%} & \textbf{74.3\%}$\uparrow$ & \textbf{Selected} \\
+        \hline
+    \end{tabular}
+    
+    \vspace{1mm}
+    \footnotesize
+    Baseline syntax validity: 46.5\% (Muennighoff), 40.4\% (BugsInPy), 62.7\% (PyX-R). \\
+    Baseline CodeBLEU: 53.7\% (Muennighoff), 40.4\% (BugsInPy), 43.8\% (PyX-R). \\
+    $\downarrow$ = deteriorated, $\uparrow$ = improved from baseline.
+\end{table}
+
+These experiments demonstrate that high similarity metrics can mask fundamental quality issues. 
+BugsInPy's 68.9\% CodeBLEU concealed outputs that were 98.3\% syntactically invalid, while Muennighoff's improvements came at the cost of basic Python competence. 
+Only PyX-R's combination of sufficient scale (4,546 examples), clean formatting, and diverse bug types enabled the model to genuinely improve at bug-fixing without catastrophic forgetting.
+
+\subsection{Fine-Tuning Setup}
+We employed Quantized Low-Rank Adaptation (QLoRA) \cite{b6} for parameter-efficient fine-tuning, enabling training on a single NVIDIA L4 GPU (24GB VRAM) via Google Colab Pro.
+
+\textbf{Model Configuration}: The base microsoft/phi-2 model contains 2.79 billion parameters with a memory footprint of 1.78 GB after 4-bit quantization. Using LoRA, only 10.49 million parameters (0.38\% of the total) are trainable, dramatically reducing memory requirements and training time.
+
+\textbf{Quantization Settings}: We applied 4-bit NormalFloat (NF4) quantization with double quantization enabled and Float16 compute dtype. This configuration reduces memory usage while maintaining model quality.
+
+\textbf{LoRA Configuration}: Low-rank adapters were configured with rank r=16, alpha=32 (scaling factor of 2), and dropout of 0.05. Target modules included the query, key, value, and dense projection layers (q\_proj, k\_proj, v\_proj, dense).
+
+\textbf{Training Hyperparameters}: Training proceeded for 3 epochs with batch size 8 and gradient accumulation over 2 steps, yielding an effective batch size of 16. The learning rate was set to $2 \times 10^{-4}$ with a cosine scheduler including warmup. Maximum sequence length was 768 tokens, and we used the Paged AdamW 8-bit optimizer.
+
+\textbf{Training Process}: The following training statistics are from the final PyX-R training run. The complete training run comprised 855 optimization steps and required approximately 3 hours and 21 minutes. Training loss decreased from 0.5713 to 0.3564 (37.62\% improvement), while validation loss decreased from 0.3820 to 0.3610 (5.50\% improvement). The relatively small validation improvement compared to training improvement suggests the model generalized well without significant overfitting.
+
+
+The instruction format followed a consistent template:
+\begin{lstlisting}[language=python, basicstyle=\small\ttfamily]
+    ### instruction:
+    Fix the following buggy Python code:
+    [buggy code]
+
+    ### output:
+    [fixed code]
+\end{lstlisting}
+
+\subsection{Evaluation Metrics}
+To comprehensively evaluate bug-fixing effectiveness, we employed multiple complementary metrics:
+\begin{itemize}
+    \item \textbf{Exact Match}: Binary measure of whether the generated fix exactly matches the reference code, identifying perfect repairs.
+    \item \textbf{Syntax Validity}: Percentage of outputs that parse as valid Python using \texttt{ast.parse()}. This fundamental metric ensures generated code is executable, serving as a critical sanity check that similarity metrics alone cannot provide.
+    \item \textbf{Jaccard Similarity}: Token-level set similarity computed as $|A \cap B| / |A \cup B|$, measuring overlap between generated and reference tokens independent of order.
+    \item \textbf{Levenshtein Similarity}: Normalized edit distance measuring character-level transformations required, computed as $1 - (edits / \max(len_1, len_2))$, capturing near-correct fixes.
+    \item \textbf{CodeBLEU} \cite{b7}: A code-specific metric combining n-gram matching, weighted keywords, AST syntactic similarity, and data-flow analysis. CodeBLEU better accounts for code structure than text-based metrics.
+    \item \textbf{Translation Error Rate (TER)}: Measures the number of edits (insertions, deletions, substitutions, and shifts of word sequences) needed to transform the generated output into the reference, normalized by the reference length. Unlike other metrics, \emph{lower} TER indicates better performance. TER is particularly useful for code repair as it penalizes both missing and extraneous code.
+\end{itemize}
+
+Together, these metrics provide comprehensive evaluation of both exact correctness and partial or semantic improvements.
+
+\subsection{Results}
+% Table III presents the evaluation results on the PyX-R dataset, comparing the base Phi-2 model against our fine-tuned version.
+
+% \begin{table}[htbp]
+%     \caption{Evaluation Results on PyX-R Dataset}
+%     \label{tab:evaluation_pyx}
+%     \centering
+%     \begin{tabular}{|l|c|c|c|}
+%         \hline
+%             \textbf{Metric} & \textbf{Baseline} & \textbf{Fine-tuned} & \textbf{Change} \\
+%         \hline
+%             Syntax Validity & 62.7\% & 74.3\% & +11.6\% \\
+%             CodeBLEU & 43.8\% & 82.9\% & +39.1\% \\
+%             Jaccard Similarity & 17.8\% & 69.5\% & +51.7\% \\
+%             Levenshtein Similarity & 13.7\% & 64.1\% & +50.4\% \\
+%             TER$\downarrow$ & 0.8944 & 0.4640 & -0.4304 \\
+%             Exact Match & 0.0\% & 0.2\% & +0.2\% \\
+%             Avg Output Length & 171 chars & 681 chars & +510 \\
+%         \hline
+%     \end{tabular}
+    
+%     \vspace{1mm}
+%     \footnotesize
+%     $\downarrow$ indicates lower is better
+% \end{table}
+
+% \begin{table}[htbp]
+%     \caption{Evaluation Results on Muennighoff Dataset (Catastrophic Forgetting)}
+%     \label{tab:evaluation_muennighoff}
+%     \centering
+%     \begin{tabular}{|l|c|c|c|}
+%         \hline
+%             \textbf{Metric} & \textbf{Baseline} & \textbf{Fine-tuned} & \textbf{Change} \\
+%         \hline
+%             Syntax Validity & 46.5\% & 36.6\% & \textcolor{red}{-9.9\%} \\
+%             CodeBLEU & 53.7\% & 79.9\% & +26.2\% \\
+%             Jaccard Similarity & 40.9\% & 72.4\% & +31.6\% \\
+%             Levenshtein Similarity & 37.5\% & 53.3\% & +15.8\% \\
+%             TER$\downarrow$ & 0.8191 & 1.3013 & \textcolor{red}{+0.4822} \\
+%             Exact Match & 0.0\% & 0.0\% & 0.0\% \\
+%             Avg Output Length & 327 chars & 630 chars & +303 \\
+%         \hline
+%     \end{tabular}
+    
+%     \vspace{1mm}
+%     \footnotesize
+%     $\downarrow$ indicates lower is better. Red values show performance deterioration.
+% \end{table}
+
+% The fine-tuned model demonstrates substantial improvements across all metrics on the PyX-R dataset. 
+% CodeBLEU increased from 43.8\% to 82.9\% (+39.1 percentage points), indicating that the model learned meaningful code repair patterns rather than superficial token matching. 
+% Syntax validity improved from 62.7\% to 74.3\% (+11.6\%), showing the model generates structurally correct Python code in approximately three-quarters of cases.
+% The TER metric decreased from 0.8944 to 0.4640, confirming that the fine-tuned model produces outputs requiring significantly fewer edits to match the reference.
+
+% Fig. 1 shows the training loss curve over the three epochs, demonstrating stable convergence without overfitting. 
+% The loss decreased from approximately 0.57 to 0.36, representing a 37.6\% reduction.
+
+% \textbf{Catastrophic Forgetting with Small Datasets.} To demonstrate the importance of dataset size, we also trained on the Muennighoff python-bugs dataset containing only $\sim$66 examples. As shown in Table IV, while CodeBLEU improved (+26.2\%), syntax validity \textit{decreased} from 46.5\% to 36.6\%---a 9.9 percentage point deterioration. The TER metric also worsened, increasing from 0.8191 to 1.3013. This phenomenon, known as catastrophic forgetting, occurs when a model overwrites its base knowledge during aggressive fine-tuning on limited data.
+
+% Qualitative analysis revealed that the base model functioned primarily as a syntax checker, identifying crash-causing errors but missing logical bugs. After fine-tuning on PyX-R, the model demonstrated deeper reasoning; for example, correctly identifying that \texttt{return n \% 2 == 1} should be \texttt{return n \% 2 == 0} for an ``is\_even'' function, understanding the semantic intent beyond syntax.
+
+% \begin{figure}[htbp]
+% \centerline{\includegraphics[width=\columnwidth]{training_loss_phi2_pyx_4000.png}}
+% \caption{Training loss curve over three epochs showing stable convergence. Training loss decreased from 0.5713 to 0.3564 (37.6\% improvement).}
+% \label{fig:training_loss}
+% \end{figure}
+
+Table~\ref{tab:evaluation_pyx} presents the evaluation results on the PyX-R dataset, comparing the base Phi-2 model against our fine-tuned version.
+
+
+\begin{table}[htbp]
+    \caption{Evaluation Results on PyX-R Dataset}
+    \label{tab:evaluation_pyx}
+    \centering
+    \begin{tabular}{|l|c|c|c|}
+        \hline
+            \textbf{Metric} & \textbf{Baseline} & \textbf{Fine-tuned} & \textbf{Change} \\
+        \hline
+            Syntax Validity & 62.7\% & 74.3\% & +11.6\% \\
+            CodeBLEU & 43.8\% & 82.9\% & +39.1\% \\
+            Jaccard Similarity & 17.8\% & 69.5\% & +51.7\% \\
+            Levenshtein Similarity & 13.7\% & 64.1\% & +50.4\% \\
+            TER$\downarrow$ & 0.8944 & 0.4640 & -0.4304 \\
+            Exact Match & 0.0\% & 0.2\% & +0.2\% \\
+            Avg Output Length & 171 chars & 681 chars & +510 \\
+        \hline
+    \end{tabular}
+    
+    \vspace{1mm}
+    \footnotesize
+    $\downarrow$ indicates lower is better.
+\end{table}
+
+The fine-tuned model demonstrates substantial improvements across all metrics on the PyX-R dataset. 
+CodeBLEU increased from 43.8\% to 82.9\% (+39.1 percentage points), indicating that the model learned meaningful code repair patterns rather than superficial token matching. 
+Syntax validity improved from 62.7\% to 74.3\%, confirming that approximately three-quarters of generated outputs are syntactically correct Python.
+The TER metric decreased from 0.8944 to 0.4640, meaning the fine-tuned outputs require roughly half as many edits to match the reference solutions.
+
+Figure~\ref{fig:training_loss} shows the training and validation loss curves over three epochs, demonstrating stable convergence without overfitting. 
+Training loss decreased from 0.5713 to 0.3564 (37.6\% reduction), while validation loss remained closely aligned, decreasing from 0.3820 to 0.3610.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{training_loss_phi2_pyx_4000.png}}
+\caption{Training and validation loss over 855 optimization steps. The close tracking between training and validation loss indicates effective generalization without overfitting.}
+\label{fig:training_loss}
+\end{figure}
+
+\textbf{Catastrophic Forgetting with Small Datasets:} 
+To demonstrate the importance of dataset scale, we also trained on the Muennighoff python-bugs dataset (523 training examples, evaluated on 101 test examples). 
+As shown in Table~\ref{tab:evaluation_muennighoff}, while similarity metrics improved (CodeBLEU +26.2\%), syntax validity \textit{decreased} from 46.5\% to 36.6\%; a 9.9 percentage point deterioration. 
+The TER metric also worsened substantially, increasing from 0.82 to 1.30. This phenomenon, known as catastrophic forgetting, occurs when aggressive fine-tuning on limited data causes the model to overwrite its foundational knowledge. 
+The near-doubling of output length (327 to 630 characters) further suggests the model learned to be verbose rather than precise.
+
+\textbf{Qualitative Analysis:} 
+Examination of model outputs revealed a fundamental shift in capability. 
+The base Phi-2 model functioned primarily as a syntax checker, identifying crash-causing errors such as \texttt{IndexError} or \texttt{TypeError} but failing to detect logical bugs. After fine-tuning on PyX-R, the model demonstrated semantic understanding. For example, correctly identifying that \texttt{return n \% 2 == 1} should be \texttt{return n \% 2 == 0} for an \texttt{is\_even} function. A fix requiring comprehension of the function's intended purpose rather than mere pattern matching.
+
+
+\begin{table}[htbp]
+    \caption{Evaluation Results on Muennighoff Dataset (Catastrophic Forgetting)}
+    \label{tab:evaluation_muennighoff}
+    \centering
+    \begin{tabular}{|l|c|c|c|}
+        \hline
+            \textbf{Metric} & \textbf{Baseline} & \textbf{Fine-tuned} & \textbf{Change} \\
+        \hline
+            Syntax Validity & 46.5\% & 36.6\% & \textcolor{red}{-9.9\%} \\
+            CodeBLEU & 53.7\% & 79.9\% & +26.2\% \\
+            Jaccard Similarity & 40.9\% & 72.4\% & +31.6\% \\
+            Levenshtein Similarity & 37.5\% & 53.3\% & +15.8\% \\
+            TER$\downarrow$ & 0.8191 & 1.3013 & \textcolor{red}{+0.4822} \\
+            Exact Match & 0.0\% & 0.0\% & 0.0\% \\
+            Avg Output Length & 327 chars & 630 chars & +303 \\
+        \hline
+    \end{tabular}
+    
+    \vspace{1mm}
+    \footnotesize
+    $\downarrow$ indicates lower is better. \textcolor{red}{Red} values indicate performance deterioration.
+\end{table}
+
+
+\section{Discussion}
+\subsection{Dataset Quality Over Quantity}
+% One of the most important lessons learned is the critical role of dataset selection. 
+% Regardless of model size or capacity, fine-tuning is ineffective if the dataset does not adequately represent real-world bug patterns. 
+% Our experience with BugsInPy demonstrated that data contamination can produce misleadingly high metrics (68.9\% CodeBLEU) while the model actually fails on novel inputs (1.7\% syntax validity). A dataset lacking coverage of important bug types leads to poor generalization.
+
+% We also discovered that some datasets contain subjective ``style fixes'' rather than actual bugs; for example, replacing efficient one-liners with verbose multi-line alternatives. This sends conflicting signals to the model about what constitutes a ``bug fix.''
+Our experiments revealed that dataset characteristics matter more than size alone. 
+Several failure modes emerged from our dataset comparisons.
+
+\textbf{Format Contamination}: BugsInPy, despite containing real bugs from 17 major Python projects, produced misleadingly high similarity scores (68.9\% CodeBLEU) while generating almost entirely invalid code (1.7\% syntax validity). 
+Analysis revealed that 54.2\% of outputs contained training artifacts; specifically \texttt{\#\#\# Explanation:} headers from educational content mixed into the source data. 
+The model learned to reproduce formatting patterns rather than bug-fixing logic.
+
+\textbf{Dataset Scale and Diversity}: As demonstrated in Table~\ref{tab:evaluation_muennighoff}, small homogeneous datasets risk causing catastrophic forgetting, where the model overwrites foundational knowledge during fine-tuning. 
+Sufficient scale and bug-type diversity proved essential for stable learning.
+
+\textbf{Style vs.\ Substance}: Some datasets contained subjective ``style fixes'' rather than genuine bugs. 
+For example, replacing concise expressions like \texttt{return x if x > 0 else -x} with verbose multi-line alternatives. 
+Such examples send conflicting signals about what constitutes a bug fix.
+
+PyX-R succeeded by combining sufficient scale (4,546 examples), clean formatting, diverse bug types, and clear buggy-to-fixed mappings, enabling genuine learning while maintaining syntactic competence.
+
+\subsection{Prompt Design Sensitivity}
+Small changes in prompt format significantly affected model outputs. 
+During development, we observed that including or excluding specific tokens, such as inline comments, docstrings, or \texttt{if \_\_name\_\_ == "\_\_main\_\_":} blocks, led to markedly different model behaviors, including inconsistent output boundaries and hallucinated content.
+
+The instruction template format proved crucial. Models trained with explicit \texttt{\#\#\# instruction:} and \texttt{\#\#\# output:} delimiters produced more consistent, parseable outputs than those trained with implicit formatting. 
+This structured approach helped the model learn clear input-output boundaries, reducing the likelihood of generating extraneous text beyond the fixed code.
+
+\textbf{Task Transfer via Prompting:} Interestingly, we trained the model exclusively on the ``fix'' task, yet achieved reasonable performance on related tasks (analysis and explanation) simply by modifying the inference prompt. 
+For example, changing the instruction from ``Fix the following buggy Python code'' to ``Analyze the following code and explain the bug'' produced coherent explanations without additional fine-tuning. 
+This suggests that fine-tuning on code repair implicitly teaches the model to understand bug patterns, enabling zero-shot transfer to related tasks through prompt engineering alone. 
+We leveraged this capability in our VS Code extension to provide multiple functionalities from a single fine-tuned model.
+
+\subsection{Hyperparameter Sensitivity}
+Training stability depended heavily on hyperparameter selection. 
+The number of epochs, learning rate, weight decay, and effective batch size all required careful tuning to balance learning against overfitting.
+
+Batch size particularly influenced learning dynamics. 
+In experiments with BugsInPy, we compared two configurations with identical epoch counts: batch size 4 with 180 optimization steps versus batch size 16 with only 40 steps. 
+Despite training on the same data for the same number of epochs, the smaller batch configuration achieved higher CodeBLEU improvement (+44.1\% vs +36.4\%). The increased number of gradient updates allowed finer-grained learning, though at the cost of longer training time (46 vs 37 minutes).
+
+Through experimentation, we found that 3 epochs with a learning rate of $2\times10^{-4}$, cosine scheduling with warmup, and an effective batch size of 16 provided optimal results for our final PyX-R training. 
+The LoRA configuration also mattered: rank $r=16$ with $\alpha=32$ balanced expressiveness against overfitting, as lower ranks underfit the bug-fixing task while higher ranks showed diminishing returns.
+
+
+\subsection{Evaluation Complexity}
+Evaluating automated bug-fixing proved more challenging than training. 
+Unlike classification tasks with single correct answers, code repair admits multiple valid solutions; two syntactically different implementations can be functionally equivalent. 
+Consequently, no single metric fully captures correctness.
+
+Our dataset experiments illustrated this clearly: BugsInPy fine-tuning achieved 68.9\% CodeBLEU, suggesting strong performance, yet only 1.7\% of outputs were syntactically valid. 
+This discrepancy underscores why we employed multiple complementary metrics. 
+Syntax validity served as a critical sanity check, while CodeBLEU, Jaccard, Levenshtein, and TER captured different aspects of partial correctness.
+
+However, even this multi-metric approach cannot verify semantic equivalence. 
+A generated fix might parse correctly and differ textually from the reference while still being functionally correct, or vice versa. 
+Execution-based testing against test suites would address this limitation but was beyond the scope of our current work due to the complexity of extracting runnable test cases from the PyX-R dataset.
+
+
+\subsection{Output Parsing Challenges}
+Generating plausible fixes is insufficient for a practical tool; model outputs must be reliably parsed to extract valid code. 
+Models frequently include extraneous content such as explanations, test cases, or multiple alternatives, requiring robust post-processing logic.
+
+This challenge became evident in our experiments. 
+The model inconsistently formatted section headers, sometimes using \texttt{\#\#\#}, sometimes \texttt{\#\#}, and occasionally no delimiter at all. 
+This inconsistency complicated extraction significantly, as simple regex patterns failed to reliably identify output boundaries. 
+In BugsInPy experiments, 54.2\% of outputs contained explanation headers inherited from training data contamination, further polluting the generated code.
+
+We implemented multiple parsing strategies to handle this variability: pattern matching for common delimiters, truncation at recognized boundary markers, fallback heuristics for undelimited outputs, and syntax validation via \texttt{ast.parse()} to verify extracted code. 
+Explicit output format instructions during training (using consistent \texttt{\#\#\# instruction:} and \texttt{\#\#\# output:} delimiters) reduced but did not eliminate this variability, highlighting the ongoing challenge of reliable output extraction for production deployment.
+
+\subsection{Model Limitations}
+Despite significant improvements over the baseline, the fine-tuned model exhibited notable limitations that inform practical deployment considerations.
+
+\textbf{Inconsistent Bug Detection}: Performance varied across similar problems. 
+For example, given a function calculating averages, the fine-tuned model correctly added a zero-division check, whereas the base model hallucinated irrelevant content about uppercase letters. 
+However, on other examples with comparable complexity, the model failed to identify bugs entirely, returning the input unchanged or producing plausible but incorrect fixes.
+
+\textbf{Conservative Failures}: When unable to identify a bug, the model often preserved the original code rather than introducing new errors. 
+While this behavior is preferable to destructive hallucination, it means silent failures may go undetected without additional validation. 
+Users cannot assume that unchanged output indicates bug-free code.
+
+\textbf{Hallucination Persistence}: Despite fine-tuning, the model occasionally generated confident but incorrect fixes, particularly for bug patterns underrepresented in the training data. 
+This underscores that fine-tuned models require human oversight and should be positioned as assistive tools rather than autonomous repair systems.
+
+These limitations highlight that while fine-tuning substantially improves bug-fixing capability, the resulting model is best suited for suggesting potential fixes that developers review and validate, rather than for fully automated code repair.
+
+
+\section{Software Implementation}
+
+\subsection{VS Code Extension}
+We developed a Visual Studio Code extension that integrates our fine-tuned model into the developer workflow. 
+The extension provides comprehensive bug detection and repair capabilities for Python code through multiple interaction modes:
+
+\textbf{Real-time Bug Detection}: The extension highlights detected bugs directly in the editor using diagnostic markers (red squiggly underlines). 
+All detected issues appear in VS Code's Problems panel, providing a centralized view of code quality issues across the workspace.
+
+\textbf{Chat Interface}: A sidebar panel, accessible via the bug icon in the Activity Bar, enables conversational interaction with the model. 
+Users can employ specialized commands: \texttt{/analyze} for comprehensive analysis including bug identification, explanation, and fix suggestions; or \texttt{/fix} for quick repairs returning only corrected code.
+
+\textbf{Quick Fixes}: A lightbulb menu appears on lines with detected bugs, offering one-click ``Apply AI Fix'' actions that automatically apply suggested corrections to the source code.
+
+\textbf{Context Menu Integration}: Right-clicking selected code provides options to ``Analyze with Bug Fixer'', ``Fix with Bug Fixer'', or ``Send to Bug Fixer Chat'' for seamless workflow integration.
+
+\textbf{Model Comparison}: Users can toggle between the fine-tuned and base Phi-2 models, enabling direct comparison of outputs to observe the improvement from fine-tuning. 
+This feature proved valuable during development for validating training effectiveness.
+
+The extension is built using TypeScript and communicates with the model through a REST API. 
+Installation is supported both in development mode (F5 in VS Code) and via packaged \texttt{.vsix} files for distribution.
+
+
+
+
+\subsection{Web Application}
+A complementary web-based interface provides browser access to the fine-tuned model, offering bug fixing and explanation capabilities without requiring local installation. 
+Users can paste Python code and receive corrected versions along with detailed explanations of detected bugs. 
+This interface serves as an accessible entry point for evaluating the model's performance and for users who prefer browser-based interaction over IDE integration.
+
+% \begin{itemize}
+%     \item \textbf{Fix}: Users paste buggy Python code and receive the corrected version. The model analyzes the code, identifies bugs, and returns the fixed implementation.
+%     \item \textbf{Explain}: Users can request detailed explanations of detected bugs. The model describes what issues exist in the code, why they are problematic, and how the suggested fixes address them.
+% \end{itemize}
+
+% The web interface provides an accessible entry point for users who prefer not to install the VS Code extension or want to quickly test the model's capabilities.
+
+\subsection{Model Deployment}
+The fine-tuned model is deployed on HuggingFace Spaces using a FastAPI backend.
+\footnote{Source code and trained model weights are available at: [repository URL]} The deployment architecture includes:
+
+\begin{itemize}
+    \item \textbf{Model Loading}: Base Phi-2 with merged LoRA adapters, loaded at startup
+    \item \textbf{Quantization}: 4-bit inference for memory efficiency on limited hardware
+    \item \textbf{API Endpoint}: \texttt{/analyze} accepts POST requests with code, task type, and model selection
+    \item \textbf{Response Format}: JSON containing detected bugs, fixed code, explanations, and error status
+    \item \textbf{Health Check}: \texttt{/health} endpoint for monitoring availability
+\end{itemize}
+
+The API accepts requests in the following format:
+\begin{lstlisting}[basicstyle=\small\ttfamily]
+{
+  "code": "<python_code>",
+  "task": "fix" | "analyze",
+  "use_base_model": false
+}
+\end{lstlisting}
+
+\textbf{Performance Considerations}: On HuggingFace's free CPU tier, initial requests require 60--90 seconds due to model cold start, with subsequent requests completing in 30--60 seconds. 
+These latencies reflect free-tier infrastructure constraints rather than model limitations; local deployment with GPU access enables significantly faster inference.
+
+\section{Conclusion}
+This work demonstrates that parameter-efficient fine-tuning can significantly improve small language models for automated Python bug repair. 
+By systematically evaluating multiple models and datasets, we identified Microsoft Phi-2 and the PyX-R dataset as an effective combination, achieving 82.9\% CodeBLEU, 74.3\% syntax validity, and 0.46 TER, representing improvements of +39.1, +11.6, and -0.43 over the base model, respectively.
+
+Our key findings include: 
+(1) dataset quality matters more than size, as contaminated or homogeneous datasets lead to poor generalization or catastrophic forgetting; 
+(2) models in the 2--3B parameter range offer a practical balance between capability and deployability; 
+(3) QLoRA enables efficient fine-tuning on consumer hardware with only 0.38\% of parameters trainable; and 
+(4) multiple complementary metrics are necessary to assess code repair quality, since high similarity scores can mask fundamental issues such as invalid syntax.
+
+The resulting VS Code extension demonstrates practical applicability, providing developers with real-time bug detection, one-click fixes, and explanatory feedback. However, the model exhibits inconsistent performance and occasional hallucinations, positioning it as an assistive tool requiring human oversight rather than a fully autonomous repair system.
+
+\subsection{Future Work}
+Several directions merit further investigation. 
+Larger models (7B+ parameters) may improve consistency and handle more complex bug patterns. 
+Multi-language support would extend applicability beyond Python. 
+Execution-based validation using test suites could provide stronger correctness guarantees than similarity metrics alone. 
+Finally, reinforcement learning from human feedback (RLHF) could help reduce hallucinations and better align model outputs with developer expectations.
+
+
+
+\begin{thebibliography}{00}
+\bibitem{b1} T. Britton, L. Jeng, G. Carver, P. Cheak, and T. Katzenellenbogen, ``Reversible Debugging Software,'' Cambridge Judge Business School, University of Cambridge, Tech. Rep., 2013.  
+\bibitem{b2} B. Berabi, J. He, V. Raychev, and M. Vechev, ``TFix: Learning to Fix Coding Errors with a Text-to-Text Transformer,'' in Proc. 38th Int. Conf. Machine Learning (ICML), 2021, pp. 780-791.
+\bibitem{b3} A. Silva, S. Fang, and M. Monperrus, ``RepairLLaMA: Efficient Representations and Fine-Tuned Adapters for Program Repair,'' IEEE Trans. Software Engineering, 2025.
+\bibitem{b4} R. Widyasari et al., ``BugsInPy: A Database of Existing Bugs in Python Programs to Enable Controlled Testing and Debugging Studies,'' in Proc. ESEC/FSE, 2020, pp. 1556-1560.
+\bibitem{b5} Y. Ding et al., ``SemCoder: Training Code Language Models with Comprehensive Semantics Reasoning,'' in Proc. NeurIPS, 2024.
+\bibitem{b6} T. Dettmers, A. Pagnoni, A. Holtzman, and L. Zettlemoyer, ``QLoRA: Efficient Finetuning of Quantized LLMs,'' in Advances in Neural Information Processing Systems, vol. 36, 2023.
+\bibitem{b7} S. Ren et al., ``CodeBLEU: a Method for Automatic Evaluation of Code Synthesis,'' arXiv:2009.10297, 2020.
+\bibitem{b8} E. J. Hu et al., ``LoRA: Low-Rank Adaptation of Large Language Models,'' in Proc. ICLR, 2022.
+\bibitem{b9} Microsoft Research, ``Phi-2: The surprising power of small language models,'' Dec. 2023. [Online]. Available: https://huggingface.co/microsoft/phi-2
+\bibitem{b10} K. Papineni, S. Roukos, T. Ward, and W.-J. Zhu, ``BLEU: a Method for Automatic Evaluation of Machine Translation,'' in Proc. 40th Annual Meeting of the ACL, 2002, pp. 311-318.
+
+\end{thebibliography}
+
+\end{document}

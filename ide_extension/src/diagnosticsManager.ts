@@ -29,7 +29,6 @@ export function createDiagnostics(
     const diagnostics: vscode.Diagnostic[] = [];
     const usedLines = new Set<number>();
     bugs.forEach(bug => {
-        // If we have a specific line number, use it; otherwise, scan the document
         let range: vscode.Range;
 
         if (bug.line !== undefined) {
@@ -57,7 +56,6 @@ export function createDiagnostics(
 
 /**
  * Try to find the location of a bug in the code based on keywords
- * this is an example it should be improved
  */
 function findBugLocation(document: vscode.TextDocument, bugMessage: string, usedLines: Set<number>): vscode.Range {
     const bugLower = bugMessage.toLowerCase();
@@ -163,7 +161,7 @@ export function clearAllDiagnostics(
 }
 
 /**
- * Parse LLM response to extract structured bug information
+ * parse LLM response to extract structured bug information
  */
 export function parseBugsFromLLM(
     detectedBugs: string[]
@@ -171,7 +169,7 @@ export function parseBugsFromLLM(
     return detectedBugs.map(bug => {
         // Try to extract line number if mentioned
         const lineMatch = bug.match(/line\s*(\d+)/i);
-        const line = lineMatch ? parseInt(lineMatch[1]) - 1 : undefined; // VS Code uses 0-based
+        const line = lineMatch ? parseInt(lineMatch[1]) - 1 : undefined;
 
         // Determine severity/error based on keywords
         let severity = vscode.DiagnosticSeverity.Warning;
