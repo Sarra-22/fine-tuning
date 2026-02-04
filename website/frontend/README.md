@@ -1,73 +1,61 @@
-# Welcome to your Lovable project
+# BugFixer — Web Interface
 
-## Project info
+The browser-based interface for the BugFixer AI bug detection and repair tool.
 
-**URL**: https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID
+---
 
-## How can I edit this code?
+## Prerequisites
 
-There are several ways of editing your application.
+- Node.js >= 18
 
-**Use Lovable**
+---
 
-Simply visit the [Lovable Project](https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID) and start prompting.
+## Getting Started
 
-Changes made via Lovable will be committed automatically to this repo.
-
-**Use your preferred IDE**
-
-If you want to work locally using your own IDE, you can clone this repo and push changes. Pushed changes will also be reflected in Lovable.
-
-The only requirement is having Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
-
-Follow these steps:
-
-```sh
-# Step 1: Clone the repository using the project's Git URL.
-git clone <YOUR_GIT_URL>
-
-# Step 2: Navigate to the project directory.
-cd <YOUR_PROJECT_NAME>
-
-# Step 3: Install the necessary dependencies.
-npm i
-
-# Step 4: Start the development server with auto-reloading and an instant preview.
+```bash
+npm install
 npm run dev
 ```
 
-**Edit a file directly in GitHub**
+The app opens at **http://localhost:8080**.
 
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
+---
 
-**Use GitHub Codespaces**
+## How to Use
 
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
+1. **Paste your Python code** into the editor on the left side.
+2. **Pick an action:**
+   - **Analyze** — returns a full bug report: detected bugs, the fixed code, and an explanation of what went wrong.
+   - **Fix** — returns only the corrected code.
+3. **Read the results** in the output panel on the right.
 
-## What technologies are used for this project?
+> The first request may take 60–90 seconds if the backend model is cold-starting. Subsequent requests are faster (30–60 s).
 
-This project is built with:
+---
 
-- Vite
-- TypeScript
-- React
-- shadcn-ui
-- Tailwind CSS
+## Configuration
 
-## How can I deploy this project?
+The backend API URL is defined in `src/api.ts` (line 8). It currently points to the deployed HuggingFace Space:
 
-Simply open [Lovable](https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID) and click on Share -> Publish.
+```
+https://hannounaaa-phi2-python-bugfixer-api.hf.space
+```
 
-## Can I connect a custom domain to my Lovable project?
+To use a locally running backend instead, replace that URL with `http://localhost:7860` (the default port of the FastAPI server in `connector/`).
 
-Yes, you can!
+---
 
-To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
+## Available Scripts
 
-Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+| Script | What it does |
+|---|---|
+| `npm run dev` | Start the development server (port 8080) |
+| `npm run build` | Build for production |
+| `npm run preview` | Preview the production build locally |
+| `npm run lint` | Run ESLint |
+
+---
+
+## Tech Stack
+
+React 18, Vite, TypeScript, Tailwind CSS, shadcn/ui
