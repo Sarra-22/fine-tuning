@@ -484,6 +484,12 @@ For example, changing the instruction from ``Fix the following buggy Python code
 This suggests that fine-tuning on code repair implicitly teaches the model to understand bug patterns, enabling zero-shot transfer to related tasks through prompt engineering alone. 
 This capability is leveraged in the VS Code extension and in the Website to provide multiple functionalities from a single fine-tuned model.
 
+\textbf{Output Priming and Generation Order:} A significant challenge emerged when deploying both the \texttt{fix} and \texttt{analyze} tasks from the same model. The \texttt{analyze} prompt initially seeded the output with \texttt{\#\#\# Explanation:}, instructing the model to generate an explanation before the fixed code. This produced divergent results: given a \texttt{calculate\_average} function missing an empty-list check, the \texttt{fix} task correctly added the check, while \texttt{analyze} did not, despite receiving identical input.
+
+The root cause lies in the autoregressive nature of generation. When the explanation is produced first, it becomes context that conditions all subsequent tokens, including the code. The model effectively commits to a narrative in the explanation and generates code consistent with that narrative rather than independently analyzing the bug. In this case, the explanation identified the empty-list issue, yet the generated code failed to address it---a direct consequence of the generation order.
+
+Switching the output priming to \texttt{\#\#\# Fixed Code:} followed by a Python code block resolved the divergence. With code generated first---matching how the \texttt{fix} task operates---both tasks produced consistent fixes for the same input. The explanation and test cases, generated afterward, were then conditioned on the actual produced code rather than the reverse. This technique of seeding the first expected output section to steer both format and content proved to be one of the most impactful single-line prompt changes during development.
+
 \subsection{Hyperparameter Sensitivity}
 Training stability depended heavily on hyperparameter selection. 
 The number of epochs, learning rate, weight decay, and effective batch size all required careful tuning to balance learning against overfitting.
@@ -520,7 +526,7 @@ This inconsistency complicated extraction significantly, as simple regex pattern
 In BugsInPy experiments, 54.2\% of outputs contained explanation headers inherited from training data contamination, further polluting the generated code.
 
 Multiple parsing strategies were implemented to handle this variability: pattern matching for common delimiters, truncation at recognized boundary markers, fallback heuristics for undelimited outputs, and syntax validation via \texttt{ast.parse()} to verify extracted code. 
-Explicit output format instructions during training (using consistent \texttt{\#\#\# instruction:} and \texttt{\#\#\# output:} delimiters) reduced but did not eliminate this variability, highlighting the ongoing challenge of reliable output extraction for production deployment.
+Explicit output format instructions during training (using consistent \texttt{\#\#\# instruction:} and \texttt{\#\#\# output:} delimiters) reduced but did not eliminate this variability, highlighting the ongoing challenge of reliable output extraction for production deployment. A particularly effective inference-time mitigation was output priming: seeding the first expected section header (e.g., \texttt{\#\#\# Fixed Code:}) directly after \texttt{\#\#\# output:} in the prompt. This constrained the model to follow the established header pattern for subsequent sections, significantly reducing format inconsistency without requiring changes to the parsing logic.
 
 \subsection{Model Limitations}
 Despite significant improvements over the baseline, the fine-tuned model exhibited notable limitations that inform practical deployment considerations.
@@ -533,7 +539,7 @@ However, on other examples with comparable complexity, the model failed to ident
 While this behavior is preferable to destructive hallucination, it means silent failures may go undetected without additional validation. 
 Users cannot assume that unchanged output indicates bug-free code.
 
-\textbf{Hallucination Persistence}: Despite fine-tuning, the model occasionally generated confident but incorrect fixes, particularly for bug patterns underrepresented in the training data. 
+\textbf{Hallucination Persistence}: Despite fine-tuning, the model occasionally generated confident but incorrect fixes, particularly for bug patterns underrepresented in the training data. This issue was most pronounced in the free-text sections of \texttt{analyze} outputs. For example, after correctly generating a fix for a \texttt{calculate\_average} function that returns \texttt{0.0} for empty lists, the accompanying explanation stated ``it now returns None if the input list is empty''---directly contradicting the generated code. The explanation also incorrectly described the original bug as ``returning None,'' when the actual failure mode would have been a \texttt{ZeroDivisionError}. These hallucinations persisted even after switching to code-first generation order, indicating that free-text generation in a 2.7B-parameter model remains unreliable regardless of prompt structure.
 This underscores that fine-tuned models require human oversight and should be positioned as assistive tools rather than autonomous repair systems.
 
 These limitations highlight that while fine-tuning substantially improves bug-fixing capability, the resulting model is best suited for suggesting potential fixes that developers review and validate, rather than for fully automated code repair.
