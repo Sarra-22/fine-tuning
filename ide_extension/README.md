@@ -1,6 +1,6 @@
 # Python Bug Fixer Extension
 
-AI-powered Python bug detection and fixing using a fine-tuned Phi-2 model.
+A VS Code extension that brings the BugFixer AI directly into your editor — analyze and fix Python bugs without leaving your IDE.
 
 ## Features
 
@@ -14,9 +14,9 @@ AI-powered Python bug detection and fixing using a fine-tuned Phi-2 model.
 
 ## Prerequisites
 
-- Node.js and npm
-- Visual Studio Code
-- HuggingFace Space (https://ashkanhsn-phi2-python-bugfixer-api.hf.space)
+- Node.js >= 16 and npm
+- Visual Studio Code >= 1.75
+- An active HuggingFace Space backend (default: https://ashkanhsn-phi2-python-bugfixer-api.hf.space)
 
 ## Installation
 
