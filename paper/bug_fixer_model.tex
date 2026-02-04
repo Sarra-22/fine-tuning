@@ -22,7 +22,7 @@
 %\textit{Chair of Software Engineering} \\
 \textit{School of Computation, Information and Technology}\\
 Technical University of Munich, Germany\\
-ge92vuk@mytum.de}
+ashkan.hassani@tum.de}
 \and
 \IEEEauthorblockN{2\textsuperscript{nd} Sarra Ouertani}
 \IEEEauthorblockA{
@@ -90,7 +90,7 @@ Models such as GPT-4, Code Llama, and StarCoder have demonstrated impressive cod
 However, deploying these large models presents practical challenges including high computational costs, latency issues, and infrastructure requirements that limit their integration into everyday developer tools.
 Moreover, bug fixing is a well-defined task with clear evaluation criteria, making it suitable for measuring the effectiveness of fine-tuning approaches.
 
-This project focuses on fine-tuning microsoft/phi-2, a 2.7B-parameter language model that demonstrates code comprehension but performs inconsistently on bug repair tasks in its base form.
+This project focuses on fine-tuning microsoft/phi-2\cite{b4}, a 2.7B-parameter language model that demonstrates code comprehension but performs inconsistently on bug repair tasks in its base form.
 The goal of this work is to demonstrate that parameter-efficient fine-tuning can significantly improve a model's ability to repair code bugs compared to its baseline performance, while remaining deployable on accessible hardware.
 
 This paper makes three contributions.
@@ -217,10 +217,10 @@ Experiments revealed that dataset characteristics dramatically affect not only p
         Training is performed on 523 examples with augmented prompts, and evaluation is conducted on 101 held-out examples. 
         Despite substantial improvements in similarity metrics (CodeBLEU: 53.7\% $\rightarrow$ 79.9\%), fine-tuning caused \emph{catastrophic forgetting}: syntax validity decreased from 46.5\% to 36.6\%, TER worsened from 0.82 to 1.30, and response length nearly doubled (327 to 630 characters). 
         This pattern (improved token similarity but degraded code quality) indicates the model learned superficial patterns while losing general Python competence.
-    \item \textbf{soarsmu/BugsInPy}: A dataset of real bugs extracted from 17 major Python projects including pandas, keras, and youtube-dl \cite{b4}. 
+    \item \textbf{soarsmu/BugsInPy}: A dataset of real bugs extracted from 17 major Python projects including pandas, keras, and youtube-dl \cite{b5}. 
         A total of 959 training examples in unified diff format are extracted. Although CodeBLEU improved substantially (40.4\% to 68.9\%), syntax validity collapsed to just 1.7\%; only 2 of 118 test outputs produced valid Python. 
         Analysis revealed 54.2\% of outputs contained training data artifacts (\texttt{\#\#\# Explanation:} headers from educational content mixed into the dataset), indicating the model memorized formatting patterns rather than learning bug-fixing logic.
-    \item \textbf{semcoder/PyX-R}: A dataset curated specifically for Python code repair with diverse, well-structured bug-fix pairs \cite{b5}. 
+    \item \textbf{semcoder/PyX-R}: A dataset curated specifically for Python code repair with diverse, well-structured bug-fix pairs \cite{b6}. 
     After splitting by problem ID to prevent data leakage (80/10/10 ratio), it provided 4,546 training examples, 568 validation examples, and 569 test examples. 
     As shown in Table~\ref{tab:dataset_comparison}, PyX-R achieved the best results across all metrics while \emph{improving} syntax validity, demonstrating genuine learning rather than pattern memorization.
 \end{itemize}
@@ -271,15 +271,15 @@ BugsInPy's 68.9\% CodeBLEU concealed outputs that were 98.3\% syntactically inva
 Only PyX-R's combination of sufficient scale (4,546 examples), clean formatting, and diverse bug types enabled the model to genuinely improve at bug-fixing without catastrophic forgetting.
 
 \subsection{Fine-Tuning Setup}
-Quantized Low-Rank Adaptation (QLoRA) \cite{b6} is employed for parameter-efficient fine-tuning, enabling training on a single NVIDIA L4 GPU (24GB VRAM) via Google Colab Pro.
+Quantized Low-Rank Adaptation (QLoRA) \cite{b7} is employed for parameter-efficient fine-tuning, enabling training on a single NVIDIA L4 GPU (24GB VRAM) via Google Colab Pro.
 
 \textbf{Model Configuration}: The base microsoft/phi-2 model contains 2.79 billion parameters with a memory footprint of 1.78 GB after 4-bit quantization. Using LoRA, only 10.49 million parameters (0.38\% of the total) are trainable, dramatically reducing memory requirements and training time.
 
 \textbf{Quantization Settings}: Four-bit NormalFloat (NF4) quantization with double quantization enabled and a Float16 compute dtype is applied. This configuration reduces memory usage while maintaining model quality.
 
-\textbf{LoRA Configuration}: Low-rank adapters were configured with rank r=16, alpha=32 (scaling factor of 2), and dropout of 0.05. Target modules included the query, key, value, and dense projection layers (q\_proj, k\_proj, v\_proj, dense).
+\textbf{LoRA Configuration}\cite{b8}: Low-rank adapters were configured with rank r=16, alpha=32 (scaling factor of 2), and dropout of 0.05. Target modules included the query, key, value, and dense projection layers (q\_proj, k\_proj, v\_proj, dense).
 
-\textbf{Training Hyperparameters}: Training proceeded for 3 epochs with batch size 8 and gradient accumulation over 2 steps, yielding an effective batch size of 16. The learning rate was set to $2 \times 10^{-4}$ with a cosine scheduler including warmup. Maximum sequence length was 768 tokens, and the Paged AdamW 8-bit optimizer was used.
+\textbf{Training Hyperparameters}\cite{b9}: Training proceeded for 3 epochs with batch size 8 and gradient accumulation over 2 steps, yielding an effective batch size of 16. The learning rate was set to $2 \times 10^{-4}$ with a cosine scheduler including warmup. Maximum sequence length was 768 tokens, and the Paged AdamW 8-bit optimizer was used.
 
 \textbf{Training Process}: The following training statistics are from the final PyX-R training run. The complete training run comprised 855 optimization steps and required approximately 3 hours and 21 minutes. Training loss decreased from 0.5713 to 0.3564 (37.62\% improvement), while validation loss decreased from 0.3820 to 0.3610 (5.50\% improvement). The relatively small validation improvement compared to training improvement suggests the model generalized well without significant overfitting.
 
@@ -301,7 +301,7 @@ To comprehensively evaluate bug-fixing effectiveness, multiple complementary met
     \item \textbf{Syntax Validity}: Percentage of outputs that parse as valid Python using \texttt{ast.parse()}. This fundamental metric ensures generated code is executable, serving as a critical sanity check that similarity metrics alone cannot provide.
     \item \textbf{Jaccard Similarity}: Token-level set similarity computed as $|A \cap B| / |A \cup B|$, measuring overlap between generated and reference tokens independent of order.
     \item \textbf{Levenshtein Similarity}: Normalized edit distance measuring character-level transformations required, computed as $1 - (edits / \max(len_1, len_2))$, capturing near-correct fixes.
-    \item \textbf{CodeBLEU} \cite{b7}: A code-specific metric combining n-gram matching, weighted keywords, AST syntactic similarity, and data-flow analysis. CodeBLEU better accounts for code structure than text-based metrics.
+    \item \textbf{CodeBLEU} \cite{b10}: A code-specific metric combining n-gram matching, weighted keywords, AST syntactic similarity, and data-flow analysis. CodeBLEU better accounts for code structure than text-based metrics.
     \item \textbf{Translation Error Rate (TER)}: Measures the number of edits (insertions, deletions, substitutions, and shifts of word sequences) needed to transform the generated output into the reference, normalized by the reference length. Unlike other metrics, \emph{lower} TER indicates better performance. TER is particularly useful for code repair as it penalizes both missing and extraneous code.
 \end{itemize}
 
@@ -580,7 +580,7 @@ The website's frontend is a React application developed in TypeScript and powere
 
 \subsection{Model Deployment}
 The fine-tuned model is deployed on HuggingFace Spaces using a FastAPI backend.
-\footnote{Source code and trained model weights are available at: [repository URL]} The deployment architecture includes:
+\footnote{Trained model weights are available at: [https://huggingface.co/ashkanhsn/phi2-python-bugfixer]} The deployment architecture includes:
 
 \begin{itemize}
     \item \textbf{Model Loading}: Base Phi-2 with merged LoRA adapters, loaded at startup
@@ -629,14 +629,13 @@ Finally, reinforcement learning from human feedback (RLHF) could help reduce hal
 \bibitem{b1} T. Britton, L. Jeng, G. Carver, P. Cheak, and T. Katzenellenbogen, ``Reversible Debugging Software,'' Cambridge Judge Business School, University of Cambridge, Tech. Rep., 2013.  
 \bibitem{b2} B. Berabi, J. He, V. Raychev, and M. Vechev, ``TFix: Learning to Fix Coding Errors with a Text-to-Text Transformer,'' in Proc. 38th Int. Conf. Machine Learning (ICML), 2021, pp. 780-791.
 \bibitem{b3} A. Silva, S. Fang, and M. Monperrus, ``RepairLLaMA: Efficient Representations and Fine-Tuned Adapters for Program Repair,'' IEEE Trans. Software Engineering, 2025.
-\bibitem{b4} R. Widyasari et al., ``BugsInPy: A Database of Existing Bugs in Python Programs to Enable Controlled Testing and Debugging Studies,'' in Proc. ESEC/FSE, 2020, pp. 1556-1560.
-\bibitem{b5} Y. Ding et al., ``SemCoder: Training Code Language Models with Comprehensive Semantics Reasoning,'' in Proc. NeurIPS, 2024.
-\bibitem{b6} T. Dettmers, A. Pagnoni, A. Holtzman, and L. Zettlemoyer, ``QLoRA: Efficient Finetuning of Quantized LLMs,'' in Advances in Neural Information Processing Systems, vol. 36, 2023.
-\bibitem{b7} S. Ren et al., ``CodeBLEU: a Method for Automatic Evaluation of Code Synthesis,'' arXiv:2009.10297, 2020.
+\bibitem{b4} Microsoft Research, ``Phi-2: The surprising power of small language models,'' Dec. 2023. [Online]. Available: https://huggingface.co/microsoft/phi-2
+\bibitem{b5} R. Widyasari et al., ``BugsInPy: A Database of Existing Bugs in Python Programs to Enable Controlled Testing and Debugging Studies,'' in Proc. ESEC/FSE, 2020, pp. 1556-1560.
+\bibitem{b6} Y. Ding et al., ``SemCoder: Training Code Language Models with Comprehensive Semantics Reasoning,'' in Proc. NeurIPS, 2024.
+\bibitem{b7} T. Dettmers, A. Pagnoni, A. Holtzman, and L. Zettlemoyer, ``QLoRA: Efficient Finetuning of Quantized LLMs,'' in Advances in Neural Information Processing Systems, vol. 36, 2023.
 \bibitem{b8} E. J. Hu et al., ``LoRA: Low-Rank Adaptation of Large Language Models,'' in Proc. ICLR, 2022.
-\bibitem{b9} Microsoft Research, ``Phi-2: The surprising power of small language models,'' Dec. 2023. [Online]. Available: https://huggingface.co/microsoft/phi-2
-\bibitem{b10} K. Papineni, S. Roukos, T. Ward, and W.-J. Zhu, ``BLEU: a Method for Automatic Evaluation of Machine Translation,'' in Proc. 40th Annual Meeting of the ACL, 2002, pp. 311-318.
-
+\bibitem{b9} Loshchilov, I., \& Hutter, F. (2019). ``Decoupled Weight Decay Regularization''. ICLR 2019.
+\bibitem{b10} S. Ren et al., ``CodeBLEU: a Method for Automatic Evaluation of Code Synthesis,'' arXiv:2009.10297, 2020.
 \end{thebibliography}
 
 \end{document}
