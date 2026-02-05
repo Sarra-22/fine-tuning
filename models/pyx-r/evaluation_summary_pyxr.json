@@ -1,0 +1,32 @@
+{
+  "test_dataset": "pyx_r_code_only_test.jsonl",
+  "test_size": 569,
+  "baseline_model": "microsoft/phi-2",
+  "finetuned_model": "/content/drive/MyDrive/phi2-bug-detector_pyxr",
+  "baseline_metrics": {
+    "syntax_valid": 0.6274165202108963,
+    "exact_match": 0.0,
+    "jaccard_similarity": 0.17803524912108235,
+    "levenshtein_similarity": 0.13678263339999144,
+    "codebleu": 0.43823562567003355,
+    "ter": 0.8944283675591397,
+    "avg_response_length": 170.76449912126537
+  },
+  "finetuned_metrics": {
+    "syntax_valid": 0.7434094903339191,
+    "exact_match": 0.0017574692442882249,
+    "jaccard_similarity": 0.695226421417046,
+    "levenshtein_similarity": 0.6409702890248157,
+    "codebleu": 0.828585719045201,
+    "ter": 0.46403003431931916,
+    "avg_response_length": 680.6818980667838
+  },
+  "improvements": {
+    "syntax_valid": 0.11599297012302279,
+    "exact_match": 0.0017574692442882249,
+    "jaccard_similarity": 0.5171911722959637,
+    "levenshtein_similarity": 0.5041876556248243,
+    "codebleu": 0.3903500933751674,
+    "ter": 0.4303983332398205
+  }
+}

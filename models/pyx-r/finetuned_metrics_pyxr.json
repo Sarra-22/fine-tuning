@@ -1,0 +1,8 @@
+{
+  "total_examples": 569,
+  "exact_match": 0.0,
+  "jaccard_similarity": 0.6955272856013047,
+  "levenshtein_similarity": 0.6455674756174474,
+  "codebleu_score": 0.826350619940641,
+  "avg_response_length": 674.4165202108964
+}
