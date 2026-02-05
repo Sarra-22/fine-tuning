@@ -1,0 +1,32 @@
+{
+  "test_dataset": "muennighoff_python_bugs_test.jsonl",
+  "test_size": 101,
+  "baseline_model": "microsoft/phi-2",
+  "finetuned_model": "/content/drive/MyDrive/phi2-bug-detector_mueenighof",
+  "baseline_metrics": {
+    "syntax_valid": 0.46534653465346537,
+    "exact_match": 0.0,
+    "jaccard_similarity": 0.40884131154034653,
+    "levenshtein_similarity": 0.37482440387955157,
+    "codebleu": 0.5372756300636096,
+    "ter": 0.8191355055460449,
+    "avg_response_length": 327.33663366336634
+  },
+  "finetuned_metrics": {
+    "syntax_valid": 0.36633663366336633,
+    "exact_match": 0.0,
+    "jaccard_similarity": 0.7244402520599172,
+    "levenshtein_similarity": 0.5331520896010961,
+    "codebleu": 0.7992770415694244,
+    "ter": 1.301319847987144,
+    "avg_response_length": 629.5841584158416
+  },
+  "improvements": {
+    "syntax_valid": -0.09900990099009904,
+    "exact_match": 0.0,
+    "jaccard_similarity": 0.3155989405195707,
+    "levenshtein_similarity": 0.1583276857215445,
+    "codebleu": 0.2620014115058148,
+    "ter": -0.4821843424410991
+  }
+}
